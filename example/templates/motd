@@ -1,0 +1,11 @@
+Host: {host}
+Environment: {environment} 
+Type: {server_type}
+Status: {status}
+Contact: {owner}
+
+Tags: {tags}
+All hosts:
+{fleet}
+
+Last updated at: {updated_at}

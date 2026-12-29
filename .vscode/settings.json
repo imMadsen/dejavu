@@ -1,0 +1,8 @@
+{
+  "rust-analyzer.linkedProjects": [
+    "packages/dejavu/Cargo.toml",
+    "packages/dejavu-std/Cargo.toml",
+    "packages/dejavu-cli/Cargo.toml",
+    "example/Cargo.toml"
+  ]
+}

@@ -1,0 +1,5 @@
+# Example of overriding settings on a per-user basis
+Match User {users}
+    PermitRootLogin prohibit-password
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no

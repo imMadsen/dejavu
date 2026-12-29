@@ -1,0 +1,27 @@
+# One container per test host in src/main.rs, on the same SSH port.
+x-test-host: &test-host
+  build:
+    context: ./test-host
+    dockerfile: Containerfile
+
+services:
+  development-app-server:
+    <<: *test-host
+    ports:
+      # Local only by default. Set SSH_BIND=0.0.0.0 to reach it from a dev container.
+      - "${SSH_BIND:-127.0.0.1}:2222:22"
+
+  development-database-server:
+    <<: *test-host
+    ports:
+      - "${SSH_BIND:-127.0.0.1}:2223:22"
+
+  production-app-server:
+    <<: *test-host
+    ports:
+      - "${SSH_BIND:-127.0.0.1}:2224:22"
+
+  production-database-server:
+    <<: *test-host
+    ports:
+      - "${SSH_BIND:-127.0.0.1}:2225:22"
