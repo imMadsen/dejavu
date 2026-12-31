@@ -1,24 +1,22 @@
 //! Example job that writes the message of the day.
 
 use anyhow::Result;
-use dejavu::JobContext;
+use dejavu::{Config, JobContext};
 use dejavu_std::{FileOpts, debug, prompt, select, template, vars};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-dejavu::config! {
-    /// The variables of this job. Override them in the inventory, or with
-    /// `-e MotdConfig.owner=Rasmus` on the command line.
-    #[derive(Debug, Default)]
-    pub struct MotdConfig {
-        /// An extra line under the greeting; none when empty.
-        pub environment: String,
-        pub server_type: String,
-        /// Asked for once per run where no override sets it.
-        pub owner: Option<String>,
-        /// Asked for once per run where no override sets it.
-        pub status: Option<String>,
-    }
+/// The variables of this job. Override them in the inventory, or with
+/// `-e MotdConfig.owner=Rasmus` on the command line.
+#[derive(Debug, Default, Config)]
+pub struct MotdConfig {
+    /// An extra line under the greeting; none when empty.
+    pub environment: String,
+    pub server_type: String,
+    /// Asked for once per run where no override sets it.
+    pub owner: Option<String>,
+    /// Asked for once per run where no override sets it.
+    pub status: Option<String>,
 }
 
 const TARGET_MOTD: &str = "/etc/motd";

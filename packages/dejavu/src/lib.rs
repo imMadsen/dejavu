@@ -4,6 +4,10 @@
     reason = "a run drives every host on one task, so nothing needs to be Send"
 )]
 
+// The derive writes `::dejavu::...`, which this crate's own tests need.
+#[cfg(test)]
+extern crate self as dejavu;
+
 mod command;
 mod config;
 mod engine;
@@ -24,6 +28,7 @@ mod vars;
 
 pub use command::{HostCommand, HostCommandOutput, HostExitStatus, quote};
 pub use config::FromArg;
+pub use dejavu_derive::Config;
 pub use engine::Dejavu;
 pub use context::JobContext;
 pub use hooks::{CommandHook, Hooks, StepHook};
@@ -41,6 +46,7 @@ pub use vars::{Config, ConfigOverride, Explanation, Vars, short_type_name};
 /// What the macros of this crate use. Not part of its API.
 #[doc(hidden)]
 pub mod __private {
+    pub use crate::config::no_field;
     pub use crate::hosts::{kebab_case, location_tag};
-    pub use anyhow::{Result, bail};
+    pub use anyhow::Result;
 }

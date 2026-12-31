@@ -6,8 +6,22 @@ use anyhow::Result;
 use crate::inventory::{AnyOverride, Inventory};
 
 /// Variables a job reads, resolved per host from the inventory's overrides.
-/// `Debug` is how `show-config` prints them. Declare one with
-/// [`config!`](crate::config), which implements this trait.
+/// `Debug` is how `show-config` prints them.
+///
+/// Derive it, along with `Debug` and `Default`. Every field's type must
+/// implement [`FromArg`](crate::FromArg) and `Clone`:
+///
+/// ```
+/// use dejavu::Config;
+///
+/// #[derive(Debug, Default, Config)]
+/// pub struct MotdConfig {
+///     /// An extra line under the greeting.
+///     pub environment: String,
+///     /// Asked for when no override sets it.
+///     pub owner: Option<String>,
+/// }
+/// ```
 pub trait Config: Default + Debug + 'static {
     /// An override that sets `field`, matched ignoring case, to `value` read
     /// with [`FromArg`](crate::FromArg).

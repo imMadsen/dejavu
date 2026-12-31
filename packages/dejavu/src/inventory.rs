@@ -324,20 +324,16 @@ mod tests {
     use crate::{AnyTag, JobContext, SshConfig, Tag};
 
     mod first {
-        crate::config! {
-            #[derive(Debug, Default)]
-            pub struct SameConfig {
-                pub port: u16,
-            }
+        #[derive(Debug, Default, crate::Config)]
+        pub struct SameConfig {
+            pub port: u16,
         }
     }
 
     mod second {
-        crate::config! {
-            #[derive(Debug, Default)]
-            pub struct SameConfig {
-                pub port: u16,
-            }
+        #[derive(Debug, Default, crate::Config)]
+        pub struct SameConfig {
+            pub port: u16,
         }
     }
 

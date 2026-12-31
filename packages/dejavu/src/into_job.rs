@@ -11,6 +11,12 @@ use crate::vars::Vars;
 /// [`Vars`] it reads, resolved for the host it runs on.
 ///
 /// `TMarker` only tells the two kinds apart; it is inferred.
+#[diagnostic::on_unimplemented(
+    message = "this function is not a job",
+    label = "not a job",
+    note = "a job is `async fn(ctx: &mut JobContext<'_>, config: YourConfig) -> anyhow::Result<()>`; the config is optional",
+    note = "the config must have `#[derive(Debug, Default, Config)]`"
+)]
 pub trait IntoJob<TMarker> {
     /// The configs the job reads.
     type Vars: Vars;

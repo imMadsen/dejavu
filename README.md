@@ -99,7 +99,7 @@ You only need a few ideas to read the example.
 - **Job**: an async function that brings one host to the state you want. The
   same job runs on every selected host at the same time.
 - **Config**: a struct with the values a job needs, such as a port number,
-  declared with `dejavu::config!`. A job receives it already resolved for the
+  marked `#[derive(Debug, Default, Config)]`. A job receives it already resolved for the
   host it runs on. An `Option` field that no override sets can be asked for
   while the job runs.
 - **Override**: a change to a config for one tag or one host. Overrides apply
@@ -120,15 +120,12 @@ running on, and optionally its config.
 ```rust
 // example/src/jobs/install_banner.rs
 use anyhow::Result;
+use dejavu::{Config, JobContext};
 use dejavu_std::{FileOpts, FileState, file};
 
-use super::JobContext;
-
-dejavu::config! {
-    #[derive(Debug, Default)]
-    pub struct BannerConfig {
-        pub text: String,
-    }
+#[derive(Debug, Default, Config)]
+pub struct BannerConfig {
+    pub text: String,
 }
 
 pub async fn install_banner(ctx: &mut JobContext<'_>, config: BannerConfig) -> Result<()> {
@@ -404,6 +401,7 @@ Some things work differently:
 | [example/](example/) | A complete project with test hosts. Copy it to start your own |
 | [example/collection](example/collection/) | A small collection the example uses. Copy it to start your own |
 | [packages/dejavu](packages/dejavu/) | The engine: inventory, jobs, steps and SSH |
+| [packages/dejavu-derive](packages/dejavu-derive/) | `#[derive(Config)]`, which `dejavu` exports |
 | [packages/dejavu-std](packages/dejavu-std/) | Ready-made steps (`file`, `template`, `command`, ...) and questions |
 | [packages/dejavu-apt](packages/dejavu-apt/) | Steps that manage Debian packages with apt |
 | [packages/dejavu-systemd](packages/dejavu-systemd/) | Steps that manage systemd units |

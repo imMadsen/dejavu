@@ -1,57 +1,11 @@
 use std::path::PathBuf;
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Error, Result, anyhow, bail};
 
-/// Declare a [`Config`](crate::Config): the struct, and its fields by name,
-/// so a field can be overridden from text, such as `-e MotdConfig.owner=Ana`
-/// on the command line. Every field's type implements [`FromArg`] and `Clone`.
-///
-/// ```ignore
-/// dejavu::config! {
-///     #[derive(Debug, Default)]
-///     pub struct MotdConfig {
-///         /// An extra line under the greeting.
-///         pub environment: String,
-///         /// Asked for when no override sets it.
-///         pub owner: Option<String>,
-///     }
-/// }
-/// ```
-#[macro_export]
-macro_rules! config {
-    (
-        $(#[$meta:meta])*
-        $vis:vis struct $config:ident {
-            $(
-                $(#[$field_meta:meta])*
-                $field_vis:vis $field:ident: $ty:ty
-            ),* $(,)?
-        }
-    ) => {
-        $(#[$meta])*
-        $vis struct $config {
-            $($(#[$field_meta])* $field_vis $field: $ty,)*
-        }
-
-        impl $crate::Config for $config {
-            fn parse_override(field: &str, value: &str) -> $crate::__private::Result<$crate::ConfigOverride<Self>> {
-                $(
-                    if field.eq_ignore_ascii_case(stringify!($field)) {
-                        let parsed: $ty = $crate::FromArg::from_arg(value)?;
-                        return Ok(Box::new(move |config: &mut Self| {
-                            config.$field = ::core::clone::Clone::clone(&parsed);
-                        }));
-                    }
-                )*
-                let fields: &[&str] = &[$(stringify!($field)),*];
-                $crate::__private::bail!(
-                    "{} has no field {field:?} to set to {value:?}; its fields: {}",
-                    stringify!($config),
-                    fields.join(", ")
-                )
-            }
-        }
-    };
+/// The error for a `field` that a config does not have.
+#[must_use]
+pub fn no_field(config: &str, field: &str, value: &str, fields: &[&str]) -> Error {
+    anyhow!("{config} has no field {field:?} to set to {value:?}; its fields: {}", fields.join(", "))
 }
 
 /// A value of a config field, read from text such as a command line argument.
@@ -112,13 +66,12 @@ mod tests {
     use super::FromArg as _;
     use crate::Config as _;
 
-    crate::config! {
-        #[derive(Debug, Default)]
-        struct TestConfig {
-            port: u16,
-            owner: Option<String>,
-            users: Vec<String>,
-        }
+    #[derive(Debug, Default, crate::Config)]
+    struct TestConfig {
+        port: u16,
+        owner: Option<String>,
+        users: Vec<String>,
+        r#type: String,
     }
 
     fn set(field: &str, value: &str) -> anyhow::Result<TestConfig> {
@@ -133,11 +86,13 @@ mod tests {
         assert_eq!(set("Port", "2222").unwrap().port, 2222, "read as a number");
         assert_eq!(set("owner", "Ana").unwrap().owner.as_deref(), Some("Ana"), "an option is set");
         assert_eq!(set("users", "root, ana").unwrap().users, ["root", "ana"], "split on commas");
+        assert_eq!(set("type", "x").unwrap().r#type, "x", "a raw name is set without its r#");
     }
 
     #[test]
     fn rejects_unknown_fields_and_bad_values() {
-        assert!(set("nope", "1").is_err(), "no such field");
+        let error = set("nope", "1").unwrap_err().to_string();
+        assert_eq!(error, "TestConfig has no field \"nope\" to set to \"1\"; its fields: port, owner, users, type");
         assert!(set("port", "high").is_err(), "not a port");
     }
 

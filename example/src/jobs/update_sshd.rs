@@ -1,20 +1,18 @@
 //! Example job to configure sshd.
 
 use anyhow::Result;
-use dejavu::JobContext;
+use dejavu::{Config, JobContext};
 use dejavu_std::{CommandOpts, FileOpts, FileState, command, confirm, file, template, vars};
 
-dejavu::config! {
-    /// The variables of this job. Override them in the inventory, or with
-    /// `-e SshdConfig.port=2200` on the command line.
-    #[derive(Debug)]
-    pub struct SshdConfig {
-        pub port: u16,
-        pub allowed_users: Vec<String>,
-        /// Whether to reload sshd where its config changed; asked for once
-        /// per run where no override sets it.
-        pub reload: Option<bool>,
-    }
+/// The variables of this job. Override them in the inventory, or with
+/// `-e SshdConfig.port=2200` on the command line.
+#[derive(Debug, Config)]
+pub struct SshdConfig {
+    pub port: u16,
+    pub allowed_users: Vec<String>,
+    /// Whether to reload sshd where its config changed; asked for once
+    /// per run where no override sets it.
+    pub reload: Option<bool>,
 }
 
 impl Default for SshdConfig {

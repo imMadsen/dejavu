@@ -684,6 +684,7 @@ name = "dejavu"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dejavu-derive",
  "futures-util",
  "russh",
  "tokio",
@@ -704,6 +705,15 @@ dependencies = [
  "serde_json",
  "similar",
  "tokio",
+]
+
+[[package]]
+name = "dejavu-derive"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
