@@ -681,7 +681,7 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "dejavu"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "dejavu-derive",
@@ -692,7 +692,7 @@ dependencies = [
 
 [[package]]
 name = "dejavu-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -709,7 +709,7 @@ dependencies = [
 
 [[package]]
 name = "dejavu-derive"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -718,7 +718,7 @@ dependencies = [
 
 [[package]]
 name = "dejavu-std"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "dejavu",
