@@ -37,7 +37,7 @@ const TARGET_PROFILE: &str = "/etc/profile.d/dejavu-team.sh";
 /// # Errors
 ///
 /// If a step fails.
-pub async fn setup_team<THost, TTag>(ctx: &mut dejavu::JobContext<'_, THost, TTag>, config: TeamConfig) -> Result<()> {
+pub async fn setup_team(ctx: &mut dejavu::JobContext<'_>, config: TeamConfig) -> Result<()> {
     group(ctx, &config.team).await?;
     for member in &config.members {
         let opts = UserOpts {

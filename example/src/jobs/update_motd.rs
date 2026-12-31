@@ -1,11 +1,10 @@
 //! Example job that writes the message of the day.
 
 use anyhow::Result;
+use dejavu::JobContext;
 use dejavu_std::{FileOpts, debug, prompt, select, template, vars};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-
-use super::JobContext;
 
 dejavu::config! {
     /// The variables of this job. Override them in the inventory, or with
@@ -33,7 +32,7 @@ pub async fn update_motd(ctx: &mut JobContext<'_>, config: MotdConfig) -> Result
         .iter()
         .map(|entry| {
             let tags = entry.tags.iter().map(ToString::to_string).collect::<Vec<_>>();
-            format!("  {} [{}]", entry.host, tags.join(", "))
+            format!("  {} [{}]", entry.name, tags.join(", "))
         })
         .collect::<Vec<_>>()
         .join("\n");

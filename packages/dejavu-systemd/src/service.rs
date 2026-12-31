@@ -205,8 +205,8 @@ impl Step for ServiceStep {
 /// If the name is not a unit name, the request contradicts itself (such as
 /// masked and started), the SSH connection fails, the unit is missing or
 /// masked and should run, or `systemctl` fails.
-pub async fn service<THost, TTag>(
-    ctx: &mut JobContext<'_, THost, TTag>,
+pub async fn service(
+    ctx: &mut JobContext<'_>,
     name: &str,
     state: ServiceState,
     opts: ServiceOpts,

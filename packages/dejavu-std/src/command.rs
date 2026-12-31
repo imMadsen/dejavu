@@ -100,8 +100,8 @@ impl Step for CommandStep {
 ///
 /// If the SSH connection fails, or the command fails and
 /// [`CommandOpts::allow_failure`] is not set.
-pub async fn command<THost, TTag>(
-    ctx: &mut JobContext<'_, THost, TTag>,
+pub async fn command(
+    ctx: &mut JobContext<'_>,
     cmd: &str,
     opts: CommandOpts,
 ) -> Result<CommandOutput> {

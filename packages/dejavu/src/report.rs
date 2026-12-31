@@ -39,9 +39,9 @@ pub enum HostNotice {
 }
 
 /// What a run did on one target.
-pub struct HostReport<THost> {
-    /// The target.
-    pub host: THost,
+pub struct HostReport {
+    /// The target's name.
+    pub host: String,
     /// How the run went there.
     pub outcome: JobOutcome,
     /// What else happened there, in order.
@@ -49,12 +49,12 @@ pub struct HostReport<THost> {
 }
 
 /// What a run did on every target, in the order the targets were given.
-pub struct RunReport<THost> {
+pub struct RunReport {
     /// Each target and how the run went there.
-    pub hosts: Vec<HostReport<THost>>,
+    pub hosts: Vec<HostReport>,
 }
 
-impl<THost> RunReport<THost> {
+impl RunReport {
     /// Whether the job ran to the end on every target.
     #[must_use]
     pub fn all_ok(&self) -> bool {

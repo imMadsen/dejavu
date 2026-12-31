@@ -29,21 +29,10 @@ pub struct TargetItem {
 impl TargetPicker {
     pub fn new(job: &str, catalog: &Catalog, stepping: bool) -> Self {
         let hosts = &catalog.hosts;
-        let is_standard = |tag: &String| catalog.standard_tags.contains(tag);
-        let mut tags: Vec<&String> = hosts
-            .iter()
-            .flat_map(|host| &host.tags)
-            .filter(|tag| !is_standard(tag))
-            .collect();
-        tags.sort();
-        tags.dedup();
-        let standard: Vec<&String> = catalog
-            .standard_tags
-            .iter()
-            .filter(|tag| hosts.iter().any(|host| host.tags.contains(tag)))
-            .collect();
-        let standard_count = standard.len();
-        let tag_items = standard.into_iter().chain(tags).map(|tag| {
+        let (standard, own) = catalog.tags.split_at_checked(catalog.standard_count).unwrap_or_default();
+        let is_used = |tag: &&String| hosts.iter().any(|host| host.tags.contains(tag));
+        let standard_count = standard.iter().filter(is_used).count();
+        let tag_items = standard.iter().chain(own).filter(is_used).map(|tag| {
             let members: Vec<&str> = hosts
                 .iter()
                 .filter(|host| host.tags.contains(tag))
@@ -62,7 +51,7 @@ impl TargetPicker {
             detail: host
                 .tags
                 .iter()
-                .filter(|tag| !is_standard(tag))
+                .filter(|tag| !standard.contains(tag))
                 .map(String::as_str)
                 .collect::<Vec<_>>()
                 .join(", "),

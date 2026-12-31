@@ -1,31 +1,32 @@
 use std::any::{Any, TypeId};
-use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::fmt::Display;
 
 use anyhow::{Context as _, Result, bail};
 
 use crate::into_job::IntoJob;
 use crate::job::Job;
 use crate::ssh::SshConfig;
-use crate::vars::{Config, Vars as _, names_config};
+use crate::tags::{AnyTag, Global, Local, Remote, Tag};
+use crate::vars::{Config, Vars as _, names_config, short_type_name};
 
 /// The managed environment: its hosts with their tags, the overrides of their
 /// configuration, and the jobs that can run on them.
-pub struct Inventory<THost, TTag> {
-    hosts: Vec<InventoryHost<THost, TTag>>,
-    overrides: HashMap<TypeId, Vec<Override<THost, TTag>>>,
-    jobs: Vec<Job<THost, TTag>>,
+pub struct Inventory {
+    hosts: Vec<InventoryHost>,
+    /// Every tag, lowest first: overrides of later ones win.
+    tags: Vec<AnyTag>,
+    overrides: HashMap<TypeId, Vec<Override>>,
+    jobs: Vec<Job>,
 }
 
 /// A host of the inventory.
-pub struct InventoryHost<THost, TTag> {
-    /// Which host this is.
-    pub host: THost,
+pub struct InventoryHost {
+    /// Its name, such as `app-server`.
+    pub name: String,
     /// How to reach it.
     pub ssh_config: SshConfig,
-    /// Its tags.
-    pub tags: Vec<TTag>,
+    /// Its tags, in the inventory's order.
+    pub tags: Vec<AnyTag>,
 }
 
 type ApplyFn = Box<dyn Fn(&mut dyn Any)>;
@@ -57,48 +58,51 @@ impl AnyOverride {
 }
 
 /// One override of a config, and the hosts it is for.
-struct Override<THost, TTag> {
-    target: OverrideTarget<THost, TTag>,
+struct Override {
+    target: OverrideTarget,
     apply: ApplyFn,
 }
 
-/// Which hosts an override is for. [`hosts!`](crate::hosts) lets you pass a
-/// tag or a host in its place.
-pub enum OverrideTarget<THost, TTag> {
+/// Which hosts an override is for. Pass a [`Tag`](crate::Tag), or a host of
+/// [`hosts!`](crate::hosts), in its place.
+pub enum OverrideTarget {
     /// The hosts with this tag.
-    Tag(TTag),
-    /// This host.
-    Host(THost),
+    Tag(AnyTag),
+    /// The host with this name.
+    Host(String),
 }
 
-impl<THost: Display, TTag: Display> OverrideTarget<THost, TTag> {
-    fn name(&self) -> String {
-        match self {
-            Self::Tag(tag) => format!("tag {tag}"),
-            Self::Host(host) => format!("host {host}"),
-        }
+impl<TTag: Tag> From<TTag> for OverrideTarget {
+    fn from(tag: TTag) -> Self {
+        Self::Tag(tag.into())
     }
 }
 
-/// The order overrides apply in: tags by their order, then the host.
-fn target_order<THost, TTag: Ord>(a: &OverrideTarget<THost, TTag>, b: &OverrideTarget<THost, TTag>) -> Ordering {
-    match (a, b) {
-        (OverrideTarget::Tag(a), OverrideTarget::Tag(b)) => a.cmp(b),
-        (OverrideTarget::Tag(_), OverrideTarget::Host(_)) => Ordering::Less,
-        (OverrideTarget::Host(_), OverrideTarget::Tag(_)) => Ordering::Greater,
-        (OverrideTarget::Host(_), OverrideTarget::Host(_)) => Ordering::Equal,
-    }
-}
-
-impl<THost, TTag> Inventory<THost, TTag> {
+impl Inventory {
     /// An inventory of `hosts`, as [`hosts!`](crate::hosts) declares them with `all()`.
     #[must_use]
-    pub fn new(hosts: Vec<InventoryHost<THost, TTag>>) -> Self {
+    pub fn new(hosts: Vec<InventoryHost>) -> Self {
         Self {
             hosts,
+            tags: vec![AnyTag::of::<Global>(), AnyTag::of::<Local>(), AnyTag::of::<Remote>()],
             overrides: HashMap::new(),
             jobs: Vec::new(),
         }
+    }
+
+    /// Add `tag` to the tags this inventory uses, after the ones before it.
+    ///
+    /// The order is which tag's overrides win where a host has several: those
+    /// of later tags win over earlier ones. `Global`, `Local` and `Remote`
+    /// come first by themselves, and overrides of a host win over every tag.
+    #[must_use]
+    pub fn tag<TTag: Tag>(mut self, tag: TTag) -> Self {
+        self.tags.push(tag.into());
+        let tags = &self.tags;
+        for host in &mut self.hosts {
+            host.tags.sort_by_key(|tag| rank(tags, *tag));
+        }
+        self
     }
 
     /// Change `TConfig` on the hosts of `target`: a tag or a host.
@@ -106,7 +110,7 @@ impl<THost, TTag> Inventory<THost, TTag> {
     pub fn override_config<TConfig, TTarget, TApply>(mut self, target: TTarget, apply: TApply) -> Self
     where
         TConfig: Config,
-        TTarget: Into<OverrideTarget<THost, TTag>>,
+        TTarget: Into<OverrideTarget>,
         TApply: Fn(&mut TConfig) + 'static,
     {
         self.add_override(target, AnyOverride::new(apply));
@@ -115,7 +119,7 @@ impl<THost, TTag> Inventory<THost, TTag> {
 
     /// Add `with` on the hosts of `target`, over the overrides added before
     /// it for the same hosts.
-    pub fn add_override<TTarget: Into<OverrideTarget<THost, TTag>>>(&mut self, target: TTarget, with: AnyOverride) {
+    pub fn add_override<TTarget: Into<OverrideTarget>>(&mut self, target: TTarget, with: AnyOverride) {
         self.overrides.entry(with.config).or_default().push(Override {
             target: target.into(),
             apply: with.apply,
@@ -155,45 +159,48 @@ impl<THost, TTag> Inventory<THost, TTag> {
 
     /// Every host, in the order they were added.
     #[must_use]
-    pub fn hosts(&self) -> &[InventoryHost<THost, TTag>] {
+    pub fn hosts(&self) -> &[InventoryHost] {
         &self.hosts
+    }
+
+    /// Every tag, in the order that [`Self::tag`] gives them.
+    #[must_use]
+    pub fn tags(&self) -> &[AnyTag] {
+        &self.tags
     }
 
     /// Every job, in the order they were added.
     #[must_use]
-    pub fn jobs(&self) -> &[Job<THost, TTag>] {
+    pub fn jobs(&self) -> &[Job] {
         &self.jobs
     }
 
     /// The job named `name`, without regard to case.
     #[must_use]
-    pub fn job_named(&self, name: &str) -> Option<&Job<THost, TTag>> {
+    pub fn job_named(&self, name: &str) -> Option<&Job> {
         self.jobs.iter().find(|job| job.name.eq_ignore_ascii_case(name))
     }
-}
 
-impl<THost: PartialEq, TTag: PartialEq> Inventory<THost, TTag> {
-    /// The inventory's entry for `host`.
+    /// The inventory's entry for the host named `name`.
     #[must_use]
-    pub fn get(&self, host: &THost) -> Option<&InventoryHost<THost, TTag>> {
-        self.hosts.iter().find(|entry| entry.host == *host)
+    pub fn get(&self, name: &str) -> Option<&InventoryHost> {
+        self.hosts.iter().find(|entry| entry.name == name)
     }
 
     /// The hosts with `tag`.
-    pub fn hosts_with_tag(&self, tag: &TTag) -> impl Iterator<Item = &InventoryHost<THost, TTag>> {
-        self.hosts.iter().filter(move |entry| entry.tags.contains(tag))
+    pub fn hosts_with_tag<TTag: Tag>(&self, tag: TTag) -> impl Iterator<Item = &InventoryHost> {
+        let tag = AnyTag::from(tag);
+        self.hosts.iter().filter(move |entry| entry.tags.contains(&tag))
     }
-}
 
-impl<THost: PartialEq + Display, TTag: Ord + Display> Inventory<THost, TTag> {
     /// Add `job` as `name`. It takes a [`JobContext`](crate::JobContext),
     /// and optionally the configs it reads as a second parameter.
     #[must_use]
-    pub fn job<TMarker, TJob: IntoJob<THost, TTag, TMarker>>(mut self, name: &str, job: TJob) -> Self {
+    pub fn job<TMarker, TJob: IntoJob<TMarker>>(mut self, name: &str, job: TJob) -> Self {
         self.jobs.push(Job {
             name: name.to_owned(),
             configs: TJob::Vars::type_names(),
-            explain: TJob::Vars::explain::<THost, TTag>,
+            explain: TJob::Vars::explain,
             override_named: TJob::Vars::override_named,
             run: job.into_job_fn(),
         });
@@ -201,7 +208,7 @@ impl<THost: PartialEq + Display, TTag: Ord + Display> Inventory<THost, TTag> {
     }
 
     /// `TConfig` for `host`, with the layers that applied, lowest first.
-    pub(crate) fn resolve<TConfig: Config>(&self, host: &THost) -> (TConfig, Vec<String>) {
+    pub(crate) fn resolve<TConfig: Config>(&self, host: &str) -> (TConfig, Vec<String>) {
         let mut value = TConfig::default();
         let Some(overrides) = self.overrides.get(&TypeId::of::<TConfig>()) else {
             return (value, Vec::new());
@@ -214,26 +221,45 @@ impl<THost: PartialEq + Display, TTag: Ord + Display> Inventory<THost, TTag> {
                 OverrideTarget::Host(other) => other == host,
             })
             .collect();
-        matching.sort_by(|a, b| target_order(&a.target, &b.target));
+        // Tags by their order, then the host.
+        matching.sort_by_key(|o| match &o.target {
+            OverrideTarget::Tag(tag) => (false, rank(&self.tags, *tag)),
+            OverrideTarget::Host(_) => (true, 0),
+        });
         let layers = matching
             .into_iter()
             .map(|o| {
                 (o.apply)(&mut value);
-                o.target.name()
+                match &o.target {
+                    OverrideTarget::Tag(tag) => format!("tag {}", self.tag_name(*tag)),
+                    OverrideTarget::Host(host) => format!("host {host}"),
+                }
             })
             .collect();
         (value, layers)
     }
-}
 
-impl<THost: Display, TTag> Inventory<THost, TTag> {
-    /// Check that no two hosts and no two jobs have the same name.
+    /// The name of `tag` that tells it from the inventory's other tags: its
+    /// short name, or its full type name if another tag has the same one.
+    #[must_use]
+    pub fn tag_name(&self, tag: AnyTag) -> String {
+        let name = tag.to_string();
+        if self.tags.iter().any(|other| *other != tag && other.to_string() == name) {
+            tag.type_name().to_owned()
+        } else {
+            name
+        }
+    }
+
+    /// Check that no two hosts and no two jobs have the same name, that every
+    /// tag in use is listed once with [`Self::tag`], and that overrides are
+    /// for hosts that exist.
     ///
     /// # Errors
     ///
-    /// Naming the first duplicate found.
+    /// Naming the first problem found.
     pub fn check(&self) -> Result<()> {
-        let hosts: Vec<String> = self.hosts.iter().map(|entry| entry.host.to_string()).collect();
+        let hosts: Vec<String> = self.hosts.iter().map(|entry| entry.name.clone()).collect();
         if let Some(name) = first_duplicate(&hosts) {
             bail!("two hosts are named {name:?}");
         }
@@ -241,8 +267,43 @@ impl<THost: Display, TTag> Inventory<THost, TTag> {
         if let Some(name) = first_duplicate(&jobs) {
             bail!("two jobs are named {name:?}");
         }
+        let tags: Vec<String> = self.tags.iter().map(|tag| tag.type_name().to_owned()).collect();
+        if let Some(name) = first_duplicate(&tags) {
+            bail!("the tag {name} is listed twice; keep one `.tag(...)`. Global, Local and Remote are listed already");
+        }
+        for entry in &self.hosts {
+            for tag in &entry.tags {
+                self.check_listed(*tag, &format!("the host {}", entry.name))?;
+            }
+        }
+        for target in self.overrides.values().flatten().map(|o| &o.target) {
+            match target {
+                OverrideTarget::Tag(tag) => self.check_listed(*tag, "an override")?,
+                OverrideTarget::Host(name) if self.get(name).is_none() => {
+                    bail!("an override is for the host {name:?}, which is not in the inventory")
+                }
+                OverrideTarget::Host(_) => {}
+            }
+        }
         Ok(())
     }
+
+    fn check_listed(&self, tag: AnyTag, user: &str) -> Result<()> {
+        if self.tags.contains(&tag) {
+            return Ok(());
+        }
+        let short = short_type_name(tag.type_name());
+        bail!(
+            "{user} uses the tag {}, which is not listed: add `.tag({short})` to the inventory, after the tags it wins over",
+            tag.type_name()
+        )
+    }
+}
+
+/// Where `tag` is in `tags`; an unlisted one, which [`Inventory::check`]
+/// rejects, comes last.
+fn rank(tags: &[AnyTag], tag: AnyTag) -> usize {
+    tags.iter().position(|other| *other == tag).unwrap_or(tags.len())
 }
 
 fn first_duplicate(names: &[String]) -> Option<&String> {
@@ -255,10 +316,12 @@ fn first_duplicate(names: &[String]) -> Option<&String> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use anyhow::Result;
 
-    use super::Inventory;
-    use crate::JobContext;
+    use super::{Inventory, InventoryHost, OverrideTarget};
+    use crate::{AnyTag, JobContext, SshConfig, Tag};
 
     mod first {
         crate::config! {
@@ -278,12 +341,84 @@ mod tests {
         }
     }
 
-    async fn uses_first(_ctx: &mut JobContext<'_, String, String>, _config: first::SameConfig) -> Result<()> {
+    async fn uses_first(_ctx: &mut JobContext<'_>, _config: first::SameConfig) -> Result<()> {
         Ok(())
     }
 
-    async fn uses_second(_ctx: &mut JobContext<'_, String, String>, _config: second::SameConfig) -> Result<()> {
+    async fn uses_second(_ctx: &mut JobContext<'_>, _config: second::SameConfig) -> Result<()> {
         Ok(())
+    }
+
+    struct Low;
+
+    impl Tag for Low {}
+
+    struct High;
+
+    impl Tag for High {}
+
+    mod other {
+        pub struct Low;
+
+        impl crate::Tag for Low {}
+    }
+
+    fn host(name: &str, tags: Vec<AnyTag>) -> InventoryHost {
+        InventoryHost {
+            name: name.to_owned(),
+            ssh_config: SshConfig {
+                host: String::new(),
+                port: 22,
+                user: String::new(),
+                private_key: PathBuf::new(),
+                known_hosts: PathBuf::new(),
+                accept_new_host_key: false,
+            },
+            tags,
+        }
+    }
+
+    fn port(inventory: &Inventory, host: &str) -> u16 {
+        inventory.resolve::<first::SameConfig>(host).0.port
+    }
+
+    #[test]
+    fn later_tags_win_and_hosts_win_over_tags() {
+        let hosts = || vec![host("a", vec![High.into(), Low.into()]), host("b", vec![Low.into()])];
+        // Neither the order of the overrides nor that on the host matters.
+        let inventory = Inventory::new(hosts())
+            .tag(Low)
+            .tag(High)
+            .override_config(OverrideTarget::Host("b".into()), |c: &mut first::SameConfig| c.port = 3)
+            .override_config(High, |c: &mut first::SameConfig| c.port = 2)
+            .override_config(Low, |c: &mut first::SameConfig| c.port = 1);
+        inventory.check().unwrap();
+        assert_eq!(port(&inventory, "a"), 2, "the later tag wins");
+        assert_eq!(port(&inventory, "b"), 3, "the host wins");
+        let tags = &inventory.get("a").unwrap().tags;
+        assert_eq!(tags, &[AnyTag::from(Low), AnyTag::from(High)], "a host's tags are in order");
+    }
+
+    #[test]
+    fn rejects_unlisted_and_repeated_tags() {
+        let error = Inventory::new(vec![host("a", vec![Low.into()])]).check().unwrap_err().to_string();
+        assert!(error.contains(".tag(Low)"), "a host's tag: {error}");
+        let unlisted = Inventory::new(Vec::new()).override_config(High, |_: &mut first::SameConfig| ());
+        assert!(unlisted.check().is_err(), "an override's tag");
+        assert!(Inventory::new(Vec::new()).tag(Low).tag(Low).check().is_err(), "listed twice");
+        let missing = Inventory::new(Vec::new())
+            .override_config(OverrideTarget::Host("x".into()), |_: &mut first::SameConfig| ());
+        assert!(missing.check().is_err(), "no such host");
+    }
+
+    #[test]
+    fn tags_of_the_same_name_are_different() {
+        let inventory = Inventory::new(vec![host("a", vec![other::Low.into()])]).tag(Low).tag(other::Low).tag(High);
+        inventory.check().unwrap();
+        assert_eq!(inventory.hosts_with_tag(Low).count(), 0, "another tag of that name");
+        assert_eq!(inventory.hosts_with_tag(other::Low).count(), 1, "the tag itself");
+        assert_eq!(inventory.tag_name(High.into()), "high", "short when it is enough");
+        assert!(inventory.tag_name(Low.into()).ends_with("tests::Low"), "full when it is not");
     }
 
     #[test]

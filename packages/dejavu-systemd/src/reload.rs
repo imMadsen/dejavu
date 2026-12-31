@@ -75,7 +75,7 @@ impl Step for DaemonReloadStep {
 /// # Errors
 ///
 /// If the SSH connection fails or `systemctl` fails.
-pub async fn daemon_reload<THost, TTag>(ctx: &mut JobContext<'_, THost, TTag>, when: DaemonReload) -> Result<bool> {
+pub async fn daemon_reload(ctx: &mut JobContext<'_>, when: DaemonReload) -> Result<bool> {
     ctx.step(DaemonReloadStep { when }).await
 }
 

@@ -77,8 +77,8 @@ macro_rules! copy {
 /// # Errors
 ///
 /// For the reasons [`file`](crate::file) gives.
-pub async fn copy<THost, TTag>(
-    ctx: &mut JobContext<'_, THost, TTag>,
+pub async fn copy(
+    ctx: &mut JobContext<'_>,
     from: &str,
     contents: &[u8],
     dest: &str,

@@ -262,8 +262,8 @@ impl Step for AptStep {
 ///
 /// If a name is not a package name, the SSH connection fails, a package to
 /// install has no version in the package lists, or `apt-get` fails.
-pub async fn apt<THost, TTag>(
-    ctx: &mut JobContext<'_, THost, TTag>,
+pub async fn apt(
+    ctx: &mut JobContext<'_>,
     packages: &[&str],
     state: PackageState,
     opts: AptOpts,

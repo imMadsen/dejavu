@@ -130,8 +130,8 @@ macro_rules! template {
 /// # Errors
 ///
 /// If `text` cannot be filled in, or for the reasons [`file`](crate::file) gives.
-pub async fn template<THost, TTag>(
-    ctx: &mut JobContext<'_, THost, TTag>,
+pub async fn template(
+    ctx: &mut JobContext<'_>,
     from: &str,
     text: &str,
     dest: &str,

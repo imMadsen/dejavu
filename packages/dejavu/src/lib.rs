@@ -35,7 +35,7 @@ pub use secret::{MASK, Secret, TextValue, has_secret, mask};
 pub use shared::Shared;
 pub use ssh::{LearnedHostKey, SshClient, SshConfig};
 pub use step::{Step, StepChange, StepOutcome, StepPreview, StepVerdict};
-pub use tags::StandardTag;
+pub use tags::{AnyTag, Global, Local, Remote, Tag};
 pub use vars::{Config, ConfigOverride, Explanation, Vars, short_type_name};
 
 /// What the macros of this crate use. Not part of its API.

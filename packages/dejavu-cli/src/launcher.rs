@@ -1,4 +1,4 @@
-//! What the front ends need from the inventory, without its host and tag types.
+//! What the front ends need from the inventory, as plain names.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -14,8 +14,10 @@ use crate::recorder::{RunObserver, StepGate};
 pub struct Catalog {
     pub jobs: Vec<CatalogJob>,
     pub hosts: Vec<CatalogHost>,
-    /// The names of the tags every inventory has: global, local and remote.
-    pub standard_tags: Vec<String>,
+    /// The names of its tags, in its order. The first [`Self::standard_count`]
+    /// are those every inventory has: global, local and remote.
+    pub tags: Vec<String>,
+    pub standard_count: usize,
 }
 
 pub struct CatalogJob {

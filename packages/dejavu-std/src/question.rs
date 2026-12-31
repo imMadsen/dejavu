@@ -3,7 +3,6 @@
 
 use std::any::{TypeId, type_name};
 use std::collections::HashMap;
-use std::fmt::Display;
 use std::ptr;
 use std::rc::Rc;
 
@@ -131,10 +130,8 @@ enum Found<TValue> {
     Unset(FieldKey),
 }
 
-fn find<THost, TTag, TConfig, TValue, TField>(ctx: &JobContext<'_, THost, TTag>, field: &TField) -> Result<Found<TValue>>
+fn find<TConfig, TValue, TField>(ctx: &JobContext<'_>, field: &TField) -> Result<Found<TValue>>
 where
-    THost: PartialEq + Display,
-    TTag: Ord + Display,
     TConfig: Config,
     TValue: Clone,
     TField: Fn(&TConfig) -> &Option<TValue>,
@@ -155,7 +152,7 @@ where
     }))
 }
 
-async fn ask<THost, TTag>(ctx: &mut JobContext<'_, THost, TTag>, key: FieldKey, question: &Question) -> Result<String> {
+async fn ask(ctx: &mut JobContext<'_>, key: FieldKey, question: &Question) -> Result<String> {
     let what = format!("asking {:?}", question.message);
     let answers = ctx
         .extension::<Answers>()
@@ -199,14 +196,12 @@ impl Answer for Secret {
 /// If `field` does not return a field of the config, the run takes no
 /// [`Answers`] or has nobody to ask, the [`QuestionHook`] fails, or the run
 /// was stopped meanwhile.
-pub async fn prompt<THost, TTag, TConfig, TAnswer, TField>(
-    ctx: &mut JobContext<'_, THost, TTag>,
+pub async fn prompt<TConfig, TAnswer, TField>(
+    ctx: &mut JobContext<'_>,
     message: &str,
     field: TField,
 ) -> Result<TAnswer>
 where
-    THost: PartialEq + Display,
-    TTag: Ord + Display,
     TConfig: Config,
     TAnswer: Answer,
     TField: Fn(&TConfig) -> &Option<TAnswer>,
@@ -225,14 +220,12 @@ where
 /// # Errors
 ///
 /// As [`prompt`] does.
-pub async fn confirm<THost, TTag, TConfig, TField>(
-    ctx: &mut JobContext<'_, THost, TTag>,
+pub async fn confirm<TConfig, TField>(
+    ctx: &mut JobContext<'_>,
     message: &str,
     field: TField,
 ) -> Result<bool>
 where
-    THost: PartialEq + Display,
-    TTag: Ord + Display,
     TConfig: Config,
     TField: Fn(&TConfig) -> &Option<bool>,
 {
@@ -253,15 +246,13 @@ where
 /// # Errors
 ///
 /// As [`prompt`] does, and if an override set it to something not in `options`.
-pub async fn select<THost, TTag, TConfig, TField>(
-    ctx: &mut JobContext<'_, THost, TTag>,
+pub async fn select<TConfig, TField>(
+    ctx: &mut JobContext<'_>,
     message: &str,
     options: &[&str],
     field: TField,
 ) -> Result<String>
 where
-    THost: PartialEq + Display,
-    TTag: Ord + Display,
     TConfig: Config,
     TField: Fn(&TConfig) -> &Option<String>,
 {

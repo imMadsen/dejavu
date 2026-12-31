@@ -12,11 +12,6 @@
 //! Hosts share data through a [`dejavu::Shared`] type: add to it, `sync`,
 //! then read what every host added (see `get_kernels`).
 
-use crate::{Host, Tag};
-
-/// What a job of this example sees while it runs on one host.
-pub type JobContext<'run> = dejavu::JobContext<'run, Host, Tag>;
-
 pub mod get_kernels;
 pub mod update_host;
 pub mod update_motd;

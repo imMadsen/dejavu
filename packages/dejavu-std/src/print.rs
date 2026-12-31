@@ -32,7 +32,7 @@ impl Printer {
 ///
 /// A [`Secret`](dejavu::Secret) in it is masked. A run without a [`Printer`]
 /// drops it.
-pub fn debug<THost, TTag>(ctx: &JobContext<'_, THost, TTag>, message: &str) {
+pub fn debug(ctx: &JobContext<'_>, message: &str) {
     if let Some(printer) = ctx.extension::<Printer>() {
         printer.hook.print(ctx.host_name(), &mask(message));
     }

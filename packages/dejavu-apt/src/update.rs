@@ -109,8 +109,8 @@ impl Step for AptUpdateStep {
 ///
 /// If the SSH connection fails or `apt-get update` fails, for example
 /// because a repository cannot be reached.
-pub async fn apt_update<THost, TTag>(
-    ctx: &mut JobContext<'_, THost, TTag>,
+pub async fn apt_update(
+    ctx: &mut JobContext<'_>,
     opts: AptUpdateOpts,
 ) -> Result<bool> {
     ctx.step(AptUpdateStep { opts }).await

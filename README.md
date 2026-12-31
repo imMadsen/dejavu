@@ -92,7 +92,10 @@ You only need a few ideas to read the example.
 - **Host**: one server and how to reach it over SSH. You declare hosts once with
   `dejavu::hosts!`.
 - **Tag**: a label for a group of hosts, such as `production` or `database`.
-  A host can have many tags.
+  A host can have many tags. Each is a type, `pub struct Production;` with
+  `impl Tag for Production {}`, so a misspelled one does not compile. List
+  every tag you use on the inventory with `.tag(Production)`, lowest priority
+  first. `Global`, `Local` and `Remote` are there already.
 - **Job**: an async function that brings one host to the state you want. The
   same job runs on every selected host at the same time.
 - **Config**: a struct with the values a job needs, such as a port number,
@@ -100,7 +103,7 @@ You only need a few ideas to read the example.
   host it runs on. An `Option` field that no override sets can be asked for
   while the job runs.
 - **Override**: a change to a config for one tag or one host. Overrides apply
-  in order: the config's default first, then the tags in the order you declared
+  in order: the config's default first, then the tags in the order you listed
   them, then the host itself. Later ones win.
 - **Targets**: the hosts you picked for a run, either all of them or those
   matching `--limit`.
@@ -142,7 +145,7 @@ Then add it in two places:
    any overrides it needs:
 
 ```rust
-.override_config(Tag::Production, |c: &mut BannerConfig| c.text = "Production. Be careful.".into())
+.override_config(Production, |c: &mut BannerConfig| c.text = "Production. Be careful.".into())
 .job("install_banner", install_banner)
 ```
 
@@ -251,7 +254,7 @@ module, so typing `dejavu_team::jobs::` in your editor lists them.
 use dejavu_team::{TeamConfig, jobs};
 
 Inventory::new(Host::all())
-    .override_config(Tag::Global, |c: &mut TeamConfig| c.members = vec!["ana".into(), "bo".into()])
+    .override_config(Global, |c: &mut TeamConfig| c.members = vec!["ana".into(), "bo".into()])
     .job("setup_team", jobs::setup_team)
 ```
 
@@ -303,12 +306,13 @@ src/
 - **`jobs` exports only jobs.** Export configs from `lib.rs`, and keep `tasks`
   private, so nobody adds half a job to their inventory.
 
-- **Jobs are generic over the host and tag types**, because the collection
-  cannot know the user's: `pub async fn setup_cluster<THost, TTag>(ctx: &mut JobContext<'_, THost, TTag>, config: PostgresConfig) -> Result<()>`.
-- **Put every difference between hosts in a config.** A collection cannot
-  name the user's tags, so a value such as which host is the primary is a
-  config field that the user overrides by tag or host. A field's type must
-  implement `dejavu::FromArg`; implement it for your own enums.
+- **Export a tag for what only some hosts are**, such as which run the
+  database: `pub struct PostgresNode;` with `impl Tag for PostgresNode {}`.
+  Users import it, list it with `.tag(PostgresNode)` and give it to their
+  hosts. Your jobs can look for it with `ctx.has_tag(PostgresNode)`.
+- **Put every other difference between hosts in a config**, which the user
+  overrides by tag or host. A field's type must implement `dejavu::FromArg`;
+  implement it for your own enums.
 - **Give configs names that are unique**, such as `PostgresConfig` rather
   than `Config`, so `-e` needs no full name.
 - **Files stay private.** `copy!` and `template!` build them into the program

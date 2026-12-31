@@ -280,8 +280,8 @@ pub fn opts_text(opts: &FileOpts) -> Vec<String> {
 /// If the SSH connection fails, something else is in the way (such as a
 /// directory where a file should be), validation fails, or the change fails,
 /// for example because the parent directory of a file does not exist.
-pub async fn file<THost, TTag>(
-    ctx: &mut JobContext<'_, THost, TTag>,
+pub async fn file(
+    ctx: &mut JobContext<'_>,
     path: &str,
     state: FileState,
     opts: FileOpts,

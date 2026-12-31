@@ -1,14 +1,12 @@
 //! Matching and listing names of hosts, tags and jobs.
 
-use std::fmt::Display;
+use dejavu::{Inventory, InventoryHost};
 
-/// The tags' names, separated by commas, or `-` for none.
-pub fn tag_names<TTag: Display>(tags: &[TTag]) -> String {
-    if tags.is_empty() {
-        return "-".to_owned();
-    }
-    tags.iter()
-        .map(ToString::to_string)
+/// The names of the host's tags, separated by commas.
+pub fn tag_names(inventory: &Inventory, host: &InventoryHost) -> String {
+    host.tags
+        .iter()
+        .map(|tag| inventory.tag_name(*tag))
         .collect::<Vec<_>>()
         .join(", ")
 }

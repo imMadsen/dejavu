@@ -3,7 +3,6 @@
 mod host;
 mod store;
 
-use std::fmt::Display;
 
 use dejavu::{HostNotice, JobOutcome, RunReport};
 use jiff::Timestamp;
@@ -91,9 +90,9 @@ impl RunRecord {
     }
 
     /// Take each host's outcome and notices from `report`, and end the run.
-    pub fn finish<THost: Display>(&mut self, report: &RunReport<THost>) {
+    pub fn finish(&mut self, report: &RunReport) {
         for host_report in &report.hosts {
-            let Some(host) = self.host_mut(&host_report.host.to_string()) else {
+            let Some(host) = self.host_mut(&host_report.host) else {
                 continue;
             };
             host.outcome = Some(outcome_record(&host_report.outcome));

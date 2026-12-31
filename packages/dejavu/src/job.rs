@@ -12,33 +12,32 @@ use crate::vars::Explanation;
 pub type BoxFuture<'a, TOutput> = Pin<Box<dyn Future<Output = TOutput> + 'a>>;
 
 /// A job, with its type erased so that jobs of all types fit in one list.
-pub type JobFn<THost, TTag> =
-    Box<dyn for<'a, 'b> Fn(&'a mut JobContext<'b, THost, TTag>) -> BoxFuture<'a, Result<()>>>;
+pub type JobFn = Box<dyn for<'a, 'b> Fn(&'a mut JobContext<'b>) -> BoxFuture<'a, Result<()>>>;
 
 /// Give `job` the type of [`JobFn`], which a closure cannot work out by itself.
-pub fn erase<THost, TTag, TJobFn>(job: TJobFn) -> JobFn<THost, TTag>
+pub fn erase<TJobFn>(job: TJobFn) -> JobFn
 where
-    TJobFn: for<'a, 'b> Fn(&'a mut JobContext<'b, THost, TTag>) -> BoxFuture<'a, Result<()>> + 'static,
+    TJobFn: for<'a, 'b> Fn(&'a mut JobContext<'b>) -> BoxFuture<'a, Result<()>> + 'static,
 {
     Box::new(job)
 }
 
 /// How to explain a job's variables on a host.
-pub type ExplainFn<THost, TTag> = fn(&Inventory<THost, TTag>, &THost) -> Vec<Explanation>;
+pub type ExplainFn = fn(&Inventory, &str) -> Vec<Explanation>;
 
 /// How to override a field of one of a job's configs from text.
 pub type OverrideNamedFn = fn(&str, &str, &str) -> Option<Result<AnyOverride>>;
 
 /// A named function that performs work on hosts.
-pub struct Job<THost, TTag> {
+pub struct Job {
     pub(crate) name: String,
     pub(crate) configs: Vec<&'static str>,
-    pub(crate) explain: ExplainFn<THost, TTag>,
+    pub(crate) explain: ExplainFn,
     pub(crate) override_named: OverrideNamedFn,
-    pub(crate) run: JobFn<THost, TTag>,
+    pub(crate) run: JobFn,
 }
 
-impl<THost, TTag> Job<THost, TTag> {
+impl Job {
     /// The name the job was added with.
     #[must_use]
     pub fn name(&self) -> &str {
@@ -53,7 +52,7 @@ impl<THost, TTag> Job<THost, TTag> {
 
     /// How each of its configs gets its value on `host`.
     #[must_use]
-    pub fn explain(&self, inventory: &Inventory<THost, TTag>, host: &THost) -> Vec<Explanation> {
+    pub fn explain(&self, inventory: &Inventory, host: &str) -> Vec<Explanation> {
         (self.explain)(inventory, host)
     }
 }

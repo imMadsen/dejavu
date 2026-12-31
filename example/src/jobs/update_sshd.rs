@@ -1,9 +1,8 @@
 //! Example job to configure sshd.
 
 use anyhow::Result;
+use dejavu::JobContext;
 use dejavu_std::{CommandOpts, FileOpts, FileState, command, confirm, file, template, vars};
-
-use super::JobContext;
 
 dejavu::config! {
     /// The variables of this job. Override them in the inventory, or with

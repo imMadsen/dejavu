@@ -1,5 +1,4 @@
 use std::any::Any;
-use std::fmt::Display;
 use std::future::Future;
 use std::pin::pin;
 
@@ -7,13 +6,14 @@ use anyhow::{Context as _, Error, Result, anyhow};
 use futures_util::future::{Either, select};
 
 use crate::hooks::Hooks;
-use crate::inventory::Inventory;
+use crate::inventory::{Inventory, InventoryHost};
 use crate::job::Stopped;
 use crate::secret::mask;
 use crate::shared::{Shared, SharedValues};
 use crate::ssh::{SshClient, SshConfig};
 use crate::step::{Step, StepChange, StepPreview, StepVerdict};
 use crate::sync::RunControl;
+use crate::tags::{AnyTag, Tag};
 use crate::vars::Vars;
 
 fn mask_preview(preview: StepPreview) -> StepPreview {
@@ -35,49 +35,62 @@ pub struct HostRun {
 }
 
 /// What every host of one run shares.
-pub struct RunContext<'run, THost, TTag> {
-    pub(crate) inventory: &'run Inventory<THost, TTag>,
-    pub(crate) targets: &'run [THost],
+pub struct RunContext<'run> {
+    pub(crate) inventory: &'run Inventory,
+    pub(crate) targets: &'run [String],
     pub(crate) hooks: &'run Hooks,
     pub(crate) control: RunControl,
     pub(crate) shared: SharedValues,
 }
 
 /// What a job sees while it runs on one host.
-pub struct JobContext<'run, THost, TTag> {
-    pub(crate) run: &'run RunContext<'run, THost, TTag>,
-    pub(crate) host: &'run THost,
+pub struct JobContext<'run> {
+    pub(crate) run: &'run RunContext<'run>,
+    pub(crate) host: &'run InventoryHost,
     pub(crate) host_run: &'run mut HostRun,
 }
 
-impl<'run, THost, TTag> JobContext<'run, THost, TTag> {
+impl<'run> JobContext<'run> {
     /// How this host is reached.
     #[must_use]
     pub const fn ssh_config(&self) -> &SshConfig {
         self.host_run.client.config()
     }
 
-    /// The host this job is running on.
-    #[must_use]
-    pub const fn host(&self) -> &THost {
-        self.host
-    }
-
-    /// This host's name, as hooks see it.
+    /// This host's name, such as `app-server`.
     #[must_use]
     pub fn host_name(&self) -> &str {
         &self.host_run.name
     }
 
+    /// The tags of this host, in the order of [`Inventory::tags`]: overrides
+    /// of later ones win.
+    #[must_use]
+    pub fn tags(&self) -> &[AnyTag] {
+        &self.host.tags
+    }
+
+    /// Whether this host has `tag`, such as `ctx.has_tag(Production)`.
+    #[must_use]
+    pub fn has_tag<TTag: Tag>(&self, tag: TTag) -> bool {
+        self.host.tags.contains(&tag.into())
+    }
+
+    /// This host's variables, resolved from the inventory's overrides.
+    #[must_use]
+    pub fn vars<TVars: Vars>(&self) -> TVars {
+        TVars::resolve(self.run.inventory, &self.host.name)
+    }
+
     /// The whole inventory, including the hosts this run leaves out.
     #[must_use]
-    pub const fn inventory(&self) -> &Inventory<THost, TTag> {
+    pub const fn inventory(&self) -> &Inventory {
         self.run.inventory
     }
 
-    /// The hosts this run was started on.
+    /// The names of the hosts this run was started on.
     #[must_use]
-    pub const fn targets(&self) -> &[THost] {
+    pub const fn targets(&self) -> &[String] {
         self.run.targets
     }
 
@@ -210,30 +223,5 @@ impl<'run, THost, TTag> JobContext<'run, THost, TTag> {
     fn stop(&mut self, what: &str) -> Error {
         self.host_run.stopped = true;
         anyhow!(Stopped).context(what.to_owned())
-    }
-}
-
-impl<THost: PartialEq, TTag: PartialEq> JobContext<'_, THost, TTag> {
-    /// The tags of this host.
-    #[must_use]
-    pub fn tags(&self) -> &[TTag] {
-        self.run
-            .inventory
-            .get(self.host)
-            .map_or(&[], |entry| entry.tags.as_slice())
-    }
-
-    /// Whether this host has `tag`.
-    #[must_use]
-    pub fn has_tag(&self, tag: &TTag) -> bool {
-        self.tags().contains(tag)
-    }
-}
-
-impl<THost: PartialEq + Display, TTag: Ord + Display> JobContext<'_, THost, TTag> {
-    /// This host's variables, resolved from the inventory's overrides.
-    #[must_use]
-    pub fn vars<TVars: Vars>(&self) -> TVars {
-        TVars::resolve(self.run.inventory, self.host)
     }
 }

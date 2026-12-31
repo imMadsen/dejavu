@@ -4,10 +4,10 @@
 //! It takes the configs of all three and passes each one on.
 
 use anyhow::Result;
+use dejavu::JobContext;
 use dejavu_team::TeamConfig;
 use dejavu_team::jobs::setup_team;
 
-use super::JobContext;
 use super::update_motd::{MotdConfig, update_motd};
 use super::update_sshd::{SshdConfig, update_sshd};
 

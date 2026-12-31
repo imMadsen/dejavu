@@ -160,7 +160,7 @@ impl Step for GroupStep {
 ///
 /// If the SSH connection fails, or `useradd` or `usermod` fails, such as for
 /// a group that does not exist.
-pub async fn user<THost, TTag>(ctx: &mut JobContext<'_, THost, TTag>, name: &str, opts: UserOpts) -> Result<bool> {
+pub async fn user(ctx: &mut JobContext<'_>, name: &str, opts: UserOpts) -> Result<bool> {
     ctx.step(UserStep { name: name.to_owned(), opts }).await
 }
 
@@ -169,6 +169,6 @@ pub async fn user<THost, TTag>(ctx: &mut JobContext<'_, THost, TTag>, name: &str
 /// # Errors
 ///
 /// If the SSH connection fails, or `groupadd` fails.
-pub async fn group<THost, TTag>(ctx: &mut JobContext<'_, THost, TTag>, name: &str) -> Result<bool> {
+pub async fn group(ctx: &mut JobContext<'_>, name: &str) -> Result<bool> {
     ctx.step(GroupStep { name: name.to_owned() }).await
 }

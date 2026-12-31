@@ -12,7 +12,7 @@ mod jobs;
 use std::path::PathBuf;
 
 use anyhow::Result;
-use dejavu::{Inventory, SshConfig};
+use dejavu::{Global, Inventory, SshConfig, Tag};
 use dejavu_cli::DejavuCli;
 use dejavu_team::TeamConfig;
 
@@ -36,10 +36,24 @@ fn test_host(port: u16) -> SshConfig {
     }
 }
 
+// The tags. Each is a type, listed with `.tag(...)` below. Every inventory
+// also has `dejavu::Global`, `Local` and `Remote`.
+pub struct Development;
+impl Tag for Development {}
+
+pub struct Production;
+impl Tag for Production {}
+
+pub struct Application;
+impl Tag for Application {}
+
+pub struct Database;
+impl Tag for Database {}
+
 dejavu::hosts! {
-    // Every host is tagged `Tag::Global` as well, and then `Tag::Local` if it
-    // is named `Localhost`, or `Tag::Remote` if not.
-    pub enum Host: Tag {
+    // Every host is tagged `Global` as well, and `Local` if it is named
+    // `Localhost`, or `Remote` if not.
+    pub enum Host {
         // This machine, reached over SSH as you, with your own key. Needs an
         // SSH server running here that accepts that key. Uncomment to run jobs
         // here too.
@@ -53,43 +67,36 @@ dejavu::hosts! {
         // }, [/* Tagging localhost is considered bad practice. */],
 
         // Development
-        DevelopmentApplication => test_host(2222), [Tag::Development, Tag::Application],
-        DevelopmentDatabase => test_host(2223), [Tag::Development, Tag::Database],
+        DevelopmentApplication => test_host(2222), [Development, Application],
+        DevelopmentDatabase => test_host(2223), [Development, Database],
 
         // Production
-        ProductionApplication => test_host(2224), [Tag::Production, Tag::Application],
-        ProductionDatabase => test_host(2225), [Tag::Production, Tag::Database],
-    }
-}
-
-dejavu::tags! {
-    // Implicit tags, declared before these: `Global` (every host), `Local`
-    // (this machine) and `Remote` (every other host). Overrides of later tags
-    // win over earlier ones.
-    pub enum Tag {
-        Development,
-        Production,
-        Application,
-        Database,
+        ProductionApplication => test_host(2224), [Production, Application],
+        ProductionDatabase => test_host(2225), [Production, Database],
     }
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let inventory = Inventory::new(Host::all())
+        // Tags: overrides of later ones win over earlier ones
+        .tag(Development)
+        .tag(Production)
+        .tag(Application)
+        .tag(Database)
         // Overrides: server type
-        .override_config(Tag::Global, |c: &mut MotdConfig| c.server_type = "Unknown".into())
-        .override_config(Tag::Database, |c: &mut MotdConfig| c.server_type = "Database".into())
-        .override_config(Tag::Application, |c: &mut MotdConfig| c.server_type = "Application".into())
+        .override_config(Global, |c: &mut MotdConfig| c.server_type = "Unknown".into())
+        .override_config(Database, |c: &mut MotdConfig| c.server_type = "Database".into())
+        .override_config(Application, |c: &mut MotdConfig| c.server_type = "Application".into())
         // Overrides: environment
-        .override_config(Tag::Development, |c: &mut MotdConfig| c.environment = "DEVELOPMENT: go nuts".into())
-        .override_config(Tag::Production, |c: &mut MotdConfig| c.environment = "PRODUCTION: be careful".into())
+        .override_config(Development, |c: &mut MotdConfig| c.environment = "DEVELOPMENT: go nuts".into())
+        .override_config(Production, |c: &mut MotdConfig| c.environment = "PRODUCTION: be careful".into())
         // Overrides: the team, from the dejavu-team collection
-        .override_config(Tag::Global, |c: &mut TeamConfig| {
+        .override_config(Global, |c: &mut TeamConfig| {
             c.team = "ops".into();
             c.members = vec!["ana".into(), "bo".into()];
         })
-        .override_config(Tag::Development, |c: &mut TeamConfig| c.members.push("intern".into()))
+        .override_config(Development, |c: &mut TeamConfig| c.members.push("intern".into()))
         // Jobs
         .job("update_sshd", update_sshd)
         .job("update_motd", update_motd)

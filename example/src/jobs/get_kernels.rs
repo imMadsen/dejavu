@@ -4,9 +4,8 @@
 use std::mem;
 
 use anyhow::Result;
+use dejavu::JobContext;
 use dejavu_std::{CommandOpts, command, debug};
-
-use super::JobContext;
 
 /// What the hosts of one run share.
 #[derive(Default)]

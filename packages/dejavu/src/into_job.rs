@@ -1,4 +1,3 @@
-use std::fmt::Display;
 use std::rc::Rc;
 
 use anyhow::Result;
@@ -12,21 +11,21 @@ use crate::vars::Vars;
 /// [`Vars`] it reads, resolved for the host it runs on.
 ///
 /// `TMarker` only tells the two kinds apart; it is inferred.
-pub trait IntoJob<THost, TTag, TMarker> {
+pub trait IntoJob<TMarker> {
     /// The configs the job reads.
     type Vars: Vars;
 
     /// The job with its type erased.
-    fn into_job_fn(self) -> JobFn<THost, TTag>;
+    fn into_job_fn(self) -> JobFn;
 }
 
-impl<THost, TTag, TJob> IntoJob<THost, TTag, ()> for TJob
+impl<TJob> IntoJob<()> for TJob
 where
-    TJob: AsyncFn(&mut JobContext<'_, THost, TTag>) -> Result<()> + 'static,
+    TJob: AsyncFn(&mut JobContext<'_>) -> Result<()> + 'static,
 {
     type Vars = ();
 
-    fn into_job_fn(self) -> JobFn<THost, TTag> {
+    fn into_job_fn(self) -> JobFn {
         let job = Rc::new(self);
         erase(move |ctx| {
             let job = Rc::clone(&job);
@@ -35,16 +34,14 @@ where
     }
 }
 
-impl<THost, TTag, TJob, TVars> IntoJob<THost, TTag, (TVars,)> for TJob
+impl<TJob, TVars> IntoJob<(TVars,)> for TJob
 where
-    THost: PartialEq + Display,
-    TTag: Ord + Display,
     TVars: Vars,
-    TJob: AsyncFn(&mut JobContext<'_, THost, TTag>, TVars) -> Result<()> + 'static,
+    TJob: AsyncFn(&mut JobContext<'_>, TVars) -> Result<()> + 'static,
 {
     type Vars = TVars;
 
-    fn into_job_fn(self) -> JobFn<THost, TTag> {
+    fn into_job_fn(self) -> JobFn {
         let job = Rc::new(self);
         erase(move |ctx| {
             let job = Rc::clone(&job);

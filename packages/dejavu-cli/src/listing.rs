@@ -1,6 +1,5 @@
 //! The `list-*` and `show-config` commands, which print to stdout.
 
-use std::fmt::Display;
 use std::io::{self, Write as _};
 
 use anyhow::Result;
@@ -11,9 +10,9 @@ use crate::color::{BOLD, BOLD_RED, CYAN, DIM, GREEN, Painter, YELLOW};
 use crate::names::tag_names;
 use crate::record::{RunRecord, RunStore};
 
-pub fn list_hosts<THost: Display, TTag: Display>(inventory: &Inventory<THost, TTag>) -> Result<()> {
+pub fn list_hosts(inventory: &Inventory) -> Result<()> {
     let hosts = inventory.hosts();
-    let host_names: Vec<String> = hosts.iter().map(|entry| entry.host.to_string()).collect();
+    let host_names: Vec<String> = hosts.iter().map(|entry| entry.name.clone()).collect();
     let width = host_names.iter().map(String::len).max().unwrap_or(0);
     let paint = Painter::for_stream(&io::stdout());
     let mut stdout = io::stdout().lock();
@@ -25,13 +24,13 @@ pub fn list_hosts<THost: Display, TTag: Display>(inventory: &Inventory<THost, TT
             "{}  {}  {}",
             paint.host(&format!("{name:width$}")),
             paint.paint(DIM, &address),
-            paint.paint(CYAN, &tag_names(&entry.tags))
+            paint.paint(CYAN, &tag_names(inventory, entry))
         )?;
     }
     Ok(())
 }
 
-pub fn list_jobs<THost, TTag>(inventory: &Inventory<THost, TTag>) -> Result<()> {
+pub fn list_jobs(inventory: &Inventory) -> Result<()> {
     let jobs = inventory.jobs();
     let width = jobs.iter().map(|job| job.name().len()).max().unwrap_or(0);
     let paint = Painter::for_stream(&io::stdout());
@@ -88,10 +87,10 @@ pub fn run_summary(paint: Painter, record: &RunRecord) -> String {
     parts.join(", ")
 }
 
-pub fn show_config<THost: Display, TTag: Display>(
-    inventory: &Inventory<THost, TTag>,
-    job: &Job<THost, TTag>,
-    targets: &[&InventoryHost<THost, TTag>],
+pub fn show_config(
+    inventory: &Inventory,
+    job: &Job,
+    targets: &[&InventoryHost],
 ) -> Result<()> {
     let paint = Painter::for_stream(&io::stdout());
     let mut stdout = io::stdout().lock();
@@ -106,10 +105,10 @@ pub fn show_config<THost: Display, TTag: Display>(
         writeln!(
             stdout,
             "{}  {}",
-            paint.host(&entry.host.to_string()),
-            paint.paint(CYAN, &tag_names(&entry.tags))
+            paint.host(&entry.name),
+            paint.paint(CYAN, &tag_names(inventory, entry))
         )?;
-        for explained in job.explain(inventory, &entry.host) {
+        for explained in job.explain(inventory, &entry.name) {
             writeln!(
                 stdout,
                 "  {}  {}",

@@ -12,7 +12,7 @@ use dejavu::JobContext;
 /// # Errors
 ///
 /// If the run was stopped meanwhile.
-pub async fn sleep<THost, TTag>(ctx: &mut JobContext<'_, THost, TTag>, duration: Duration) -> Result<()> {
+pub async fn sleep(ctx: &mut JobContext<'_>, duration: Duration) -> Result<()> {
     let what = format!("sleeping for {duration:?}");
     ctx.unless_stopped(&what, async {
         tokio::time::sleep(duration).await;

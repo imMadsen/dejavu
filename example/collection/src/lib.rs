@@ -6,7 +6,7 @@
 //! ```ignore
 //! use dejavu_team::{TeamConfig, jobs};
 //!
-//! .override_config(Tag::Global, |c: &mut TeamConfig| c.members = vec!["ana".into(), "bo".into()])
+//! .override_config(Global, |c: &mut TeamConfig| c.members = vec!["ana".into(), "bo".into()])
 //! .job("setup_team", jobs::setup_team)
 //! ```
 //!

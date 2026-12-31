@@ -1,20 +1,21 @@
-use crate::StandardTag;
+use crate::tags::{AnyTag, Local, Remote};
 
 /// Declare the hosts of an inventory once: an enum of them, each with how to
-/// reach it and its tags. Pass them to [`Inventory::new`](crate::Inventory::new)
-/// with `Host::all()`. The tags must be declared with [`tags!`](crate::tags).
+/// reach it and its [tags](crate::Tag). Pass them to
+/// [`Inventory::new`](crate::Inventory::new) with `Host::all()`.
 ///
-/// Every host is tagged `Global` before the tags you give it, and then `Local`
-/// if its variant is named `Localhost`, or `Remote` if not.
+/// Every host is also tagged [`Global`](crate::Global), and
+/// [`Local`](crate::Local) if its variant is named `Localhost`, or
+/// [`Remote`](crate::Remote) if not.
 ///
 /// A host is named after its variant in kebab case: `AppServer` is `app-server`.
 ///
 /// ```ignore
 /// dejavu::hosts! {
-///     pub enum Host: Tag {
-///         Localhost => localhost(), [Tag::Application],
-///         AppServer => ssh_config(2222), [Tag::Production, Tag::Application],
-///         DatabaseServer => ssh_config(2223), [Tag::Production, Tag::Database],
+///     pub enum Host {
+///         Localhost => localhost(), [Application],
+///         AppServer => ssh_config(2222), [Production, Application],
+///         DatabaseServer => ssh_config(2223), [Production, Database],
 ///     }
 /// }
 /// ```
@@ -22,7 +23,7 @@ use crate::StandardTag;
 macro_rules! hosts {
     (
         $(#[$meta:meta])*
-        $vis:vis enum $host:ident: $tag:ty {
+        $vis:vis enum $host:ident {
             $(
                 $(#[$variant_meta:meta])*
                 $variant:ident => $ssh_config:expr, [$($tags:expr),* $(,)?]
@@ -38,14 +39,14 @@ macro_rules! hosts {
         impl $host {
             /// Every host, with how to reach it and its tags.
             #[must_use]
-            $vis fn all() -> ::std::vec::Vec<$crate::InventoryHost<Self, $tag>> {
+            $vis fn all() -> ::std::vec::Vec<$crate::InventoryHost> {
                 ::std::vec![$($crate::InventoryHost {
-                    host: Self::$variant,
+                    name: ::std::string::ToString::to_string(&Self::$variant),
                     ssh_config: $ssh_config,
                     tags: ::std::vec![
-                        <$tag as $crate::StandardTag>::GLOBAL,
+                        $crate::AnyTag::of::<$crate::Global>(),
                         $crate::__private::location_tag(::core::stringify!($variant)),
-                        $($tags),*
+                        $($crate::AnyTag::from($tags)),*
                     ],
                 },)*]
             }
@@ -60,15 +61,9 @@ macro_rules! hosts {
             }
         }
 
-        impl ::core::convert::From<$host> for $crate::OverrideTarget<$host, $tag> {
+        impl ::core::convert::From<$host> for $crate::OverrideTarget {
             fn from(host: $host) -> Self {
-                Self::Host(host)
-            }
-        }
-
-        impl ::core::convert::From<$tag> for $crate::OverrideTarget<$host, $tag> {
-            fn from(tag: $tag) -> Self {
-                Self::Tag(tag)
+                Self::Host(::std::string::ToString::to_string(&host))
             }
         }
     };
@@ -76,8 +71,8 @@ macro_rules! hosts {
 
 /// `Local` for the host variant named `Localhost`, `Remote` for any other.
 #[must_use]
-pub fn location_tag<TTag: StandardTag>(variant: &str) -> TTag {
-    if variant == "Localhost" { TTag::LOCAL } else { TTag::REMOTE }
+pub fn location_tag(variant: &str) -> AnyTag {
+    if variant == "Localhost" { AnyTag::of::<Local>() } else { AnyTag::of::<Remote>() }
 }
 
 /// `name` in kebab case: `AppServer` becomes `app-server`.

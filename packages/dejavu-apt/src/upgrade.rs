@@ -139,8 +139,8 @@ impl Step for AptUpgradeStep {
 /// # Errors
 ///
 /// If the SSH connection fails or `apt-get` fails.
-pub async fn apt_upgrade<THost, TTag>(
-    ctx: &mut JobContext<'_, THost, TTag>,
+pub async fn apt_upgrade(
+    ctx: &mut JobContext<'_>,
     upgrade: Upgrade,
 ) -> Result<AptOutcome> {
     ctx.step(AptUpgradeStep { upgrade }).await

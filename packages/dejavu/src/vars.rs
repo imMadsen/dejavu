@@ -1,5 +1,5 @@
 use std::any::type_name;
-use std::fmt::{Debug, Display};
+use std::fmt::Debug;
 
 use anyhow::Result;
 
@@ -47,16 +47,10 @@ pub struct Explanation {
 /// What a job takes: one [`Config`], a tuple of them, or `()` for none.
 pub trait Vars: Sized {
     /// The variables for `host`.
-    fn resolve<THost, TTag>(inventory: &Inventory<THost, TTag>, host: &THost) -> Self
-    where
-        THost: PartialEq + Display,
-        TTag: Ord + Display;
+    fn resolve(inventory: &Inventory, host: &str) -> Self;
 
     /// How each config's value for `host` came about.
-    fn explain<THost, TTag>(inventory: &Inventory<THost, TTag>, host: &THost) -> Vec<Explanation>
-    where
-        THost: PartialEq + Display,
-        TTag: Ord + Display;
+    fn explain(inventory: &Inventory, host: &str) -> Vec<Explanation>;
 
     /// The full type names of the configs.
     fn type_names() -> Vec<&'static str>;
@@ -71,11 +65,9 @@ fn override_one<TConfig: Config>(config: &str, field: &str, value: &str) -> Opti
     names_config(type_name::<TConfig>(), config).then(|| TConfig::parse_override(field, value).map(AnyOverride::new))
 }
 
-fn explain_one<TConfig, THost, TTag>(inventory: &Inventory<THost, TTag>, host: &THost) -> Explanation
+fn explain_one<TConfig>(inventory: &Inventory, host: &str) -> Explanation
 where
     TConfig: Config,
-    THost: PartialEq + Display,
-    TTag: Ord + Display,
 {
     let (value, layers) = inventory.resolve::<TConfig>(host);
     Explanation {
@@ -86,18 +78,10 @@ where
 }
 
 impl Vars for () {
-    fn resolve<THost, TTag>(_inventory: &Inventory<THost, TTag>, _host: &THost) -> Self
-    where
-        THost: PartialEq + Display,
-        TTag: Ord + Display,
-    {
+    fn resolve(_inventory: &Inventory, _host: &str) -> Self {
     }
 
-    fn explain<THost, TTag>(_inventory: &Inventory<THost, TTag>, _host: &THost) -> Vec<Explanation>
-    where
-        THost: PartialEq + Display,
-        TTag: Ord + Display,
-    {
+    fn explain(_inventory: &Inventory, _host: &str) -> Vec<Explanation> {
         Vec::new()
     }
 
@@ -111,20 +95,12 @@ impl Vars for () {
 }
 
 impl<TConfig: Config> Vars for TConfig {
-    fn resolve<THost, TTag>(inventory: &Inventory<THost, TTag>, host: &THost) -> Self
-    where
-        THost: PartialEq + Display,
-        TTag: Ord + Display,
-    {
+    fn resolve(inventory: &Inventory, host: &str) -> Self {
         inventory.resolve::<Self>(host).0
     }
 
-    fn explain<THost, TTag>(inventory: &Inventory<THost, TTag>, host: &THost) -> Vec<Explanation>
-    where
-        THost: PartialEq + Display,
-        TTag: Ord + Display,
-    {
-        vec![explain_one::<Self, THost, TTag>(inventory, host)]
+    fn explain(inventory: &Inventory, host: &str) -> Vec<Explanation> {
+        vec![explain_one::<Self>(inventory, host)]
     }
 
     fn type_names() -> Vec<&'static str> {
@@ -139,20 +115,12 @@ impl<TConfig: Config> Vars for TConfig {
 macro_rules! impl_vars_for_tuple {
     ($($config:ident),+) => {
         impl<$($config: Config),+> Vars for ($($config,)+) {
-            fn resolve<THost, TTag>(inventory: &Inventory<THost, TTag>, host: &THost) -> Self
-            where
-                THost: PartialEq + Display,
-                TTag: Ord + Display,
-            {
+            fn resolve(inventory: &Inventory, host: &str) -> Self {
                 ($(inventory.resolve::<$config>(host).0,)+)
             }
 
-            fn explain<THost, TTag>(inventory: &Inventory<THost, TTag>, host: &THost) -> Vec<Explanation>
-            where
-                THost: PartialEq + Display,
-                TTag: Ord + Display,
-            {
-                vec![$(explain_one::<$config, THost, TTag>(inventory, host)),+]
+            fn explain(inventory: &Inventory, host: &str) -> Vec<Explanation> {
+                vec![$(explain_one::<$config>(inventory, host)),+]
             }
 
             fn type_names() -> Vec<&'static str> {

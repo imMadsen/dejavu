@@ -21,14 +21,13 @@ mod recorder;
 mod tui;
 
 use std::cell::RefCell;
-use std::fmt::Display;
 use std::io::{self, IsTerminal as _, Write as _};
 use std::rc::Rc;
 
 use anyhow::{Context as _, Result, bail};
 use clap::Parser as _;
 use dejavu::{
-    CommandHook, Dejavu, Hooks, Inventory, InventoryHost, Job, OverrideTarget, StandardTag, StepHook, short_type_name,
+    AnyTag, CommandHook, Dejavu, Hooks, Inventory, InventoryHost, Job, OverrideTarget, StepHook, short_type_name,
 };
 use dejavu_std::{Answers, Printer, QuestionHook};
 
@@ -41,20 +40,19 @@ use record::{RunRecord, RunStore};
 use recorder::{Recorder, RunObserver, StepGate};
 use tui::TuiStart;
 
+/// How many tags every inventory starts with: global, local and remote.
+const STANDARD_TAGS: usize = 3;
+
 /// A command line tool over an [`Inventory`] and its jobs.
-pub struct DejavuCli<THost, TTag> {
-    dejavu: Dejavu<THost, TTag>,
+pub struct DejavuCli {
+    dejavu: Dejavu,
     store: RunStore,
 }
 
-impl<THost, TTag> DejavuCli<THost, TTag>
-where
-    THost: PartialEq + Display + Clone,
-    TTag: Ord + Display + StandardTag,
-{
+impl DejavuCli {
     /// A tool over `inventory`.
     #[must_use]
-    pub fn new(inventory: Inventory<THost, TTag>) -> Self {
+    pub fn new(inventory: Inventory) -> Self {
         Self {
             dejavu: Dejavu::new(inventory),
             store: RunStore::new(),
@@ -153,7 +151,7 @@ where
     /// inventory's own.
     fn set(&mut self, setting: &Setting) -> Result<()> {
         let inventory = self.dejavu.inventory_mut();
-        let hosts: Vec<THost> = inventory.hosts().iter().map(|entry| entry.host.clone()).collect();
+        let hosts: Vec<String> = inventory.hosts().iter().map(|entry| entry.name.clone()).collect();
         for host in hosts {
             let with = inventory
                 .override_named(&setting.config, &setting.field, &setting.value)
@@ -163,7 +161,7 @@ where
         Ok(())
     }
 
-    fn job_named(&self, name: &str) -> Result<&Job<THost, TTag>> {
+    fn job_named(&self, name: &str) -> Result<&Job> {
         let inventory = self.dejavu.inventory();
         inventory.job_named(name).with_context(|| {
             let known: Vec<String> = inventory.jobs().iter().map(|job| job.name().to_owned()).collect();
@@ -173,28 +171,23 @@ where
 
     /// The hosts named by `limit`, directly or by one of their tags, in the
     /// order they were added; or every host without a limit.
-    fn select_hosts(&self, limit: &[String]) -> Result<Vec<&InventoryHost<THost, TTag>>> {
-        let hosts = self.dejavu.inventory().hosts();
-        let host_names: Vec<String> = hosts.iter().map(|entry| entry.host.to_string()).collect();
-        let mut tags: Vec<String> = hosts
-            .iter()
-            .flat_map(|entry| entry.tags.iter().map(ToString::to_string))
-            .collect();
-        tags.sort();
-        tags.dedup();
+    fn select_hosts(&self, limit: &[String]) -> Result<Vec<&InventoryHost>> {
+        let inventory = self.dejavu.inventory();
+        let hosts = inventory.hosts();
+        let host_names: Vec<String> = hosts.iter().map(|entry| entry.name.clone()).collect();
+        let mut tags: Vec<AnyTag> = Vec::new();
         for wanted in limit {
-            let known_host = find(&host_names, wanted, |name| name).is_some();
-            let known_tag = find(&tags, wanted, |tag| tag).is_some();
-            if !known_host && !known_tag {
-                let (known_hosts, known_tags) = (names(host_names.iter()), names(tags.iter()));
+            let tag = find_tag(inventory, wanted)?;
+            if tag.is_none() && find(&host_names, wanted, |name| name).is_none() {
+                let tag_names: Vec<String> = inventory.tags().iter().map(|tag| inventory.tag_name(*tag)).collect();
+                let (known_hosts, known_tags) = (names(host_names.iter()), names(tag_names.iter()));
                 bail!("no host or tag named {wanted:?}; hosts: {known_hosts}; tags: {known_tags}");
             }
+            tags.extend(tag);
         }
-        let matches = |entry: &InventoryHost<THost, TTag>| {
-            limit.iter().any(|wanted| {
-                entry.host.to_string().eq_ignore_ascii_case(wanted)
-                    || entry.tags.iter().any(|tag| tag.to_string().eq_ignore_ascii_case(wanted))
-            })
+        let matches = |entry: &InventoryHost| {
+            limit.iter().any(|wanted| entry.name.eq_ignore_ascii_case(wanted))
+                || tags.iter().any(|tag| entry.tags.contains(tag))
         };
         Ok(hosts
             .iter()
@@ -203,11 +196,31 @@ where
     }
 }
 
-impl<THost, TTag> Launcher for DejavuCli<THost, TTag>
-where
-    THost: PartialEq + Display + Clone,
-    TTag: Ord + Display + StandardTag,
-{
+/// The tag named `name`, by its short or its full type name.
+///
+/// # Errors
+///
+/// If several tags have that short name.
+fn find_tag(inventory: &Inventory, name: &str) -> Result<Option<AnyTag>> {
+    let named: Vec<AnyTag> = inventory
+        .tags()
+        .iter()
+        .copied()
+        .filter(|tag| tag.type_name().eq_ignore_ascii_case(name) || tag.to_string().eq_ignore_ascii_case(name))
+        .collect();
+    if let [first, _, ..] = named.as_slice() {
+        let full: Vec<String> = named.iter().map(|tag| tag.type_name().to_owned()).collect();
+        bail!(
+            "{name:?} names more than one tag: {}; give the full name, such as --limit {}",
+            names(full.iter()),
+            first.type_name()
+        );
+    }
+    Ok(named.first().copied())
+}
+
+
+impl Launcher for DejavuCli {
     fn catalog(&self) -> Catalog {
         let inventory = self.dejavu.inventory();
         Catalog {
@@ -223,14 +236,12 @@ where
                 .hosts()
                 .iter()
                 .map(|entry| CatalogHost {
-                    name: entry.host.to_string(),
-                    tags: entry.tags.iter().map(ToString::to_string).collect(),
+                    name: entry.name.clone(),
+                    tags: entry.tags.iter().map(|tag| inventory.tag_name(*tag)).collect(),
                 })
                 .collect(),
-            standard_tags: [TTag::GLOBAL, TTag::LOCAL, TTag::REMOTE]
-                .iter()
-                .map(ToString::to_string)
-                .collect(),
+            tags: inventory.tags().iter().map(|tag| inventory.tag_name(*tag)).collect(),
+            standard_count: STANDARD_TAGS,
         }
     }
 
@@ -242,13 +253,12 @@ where
         observer: Rc<dyn RunObserver>,
     ) -> Result<LiveRun<'_>> {
         let job = self.job_named(&request.job)?;
-        let targets: Vec<THost> = self
+        let targets: Vec<String> = self
             .select_hosts(&request.limit)?
             .into_iter()
-            .map(|entry| entry.host.clone())
+            .map(|entry| entry.name.clone())
             .collect();
-        let names = targets.iter().map(ToString::to_string).collect();
-        let record = Rc::new(RefCell::new(RunRecord::new(job.name(), names, request.stepping)));
+        let record = Rc::new(RefCell::new(RunRecord::new(job.name(), targets.clone(), request.stepping)));
         let recorder = Rc::new(Recorder::new(Rc::clone(&record), gate, observer));
         let step: Rc<dyn StepHook> = Rc::<Recorder>::clone(&recorder);
         let command: Rc<dyn CommandHook> = Rc::<Recorder>::clone(&recorder);
