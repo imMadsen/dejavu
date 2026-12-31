@@ -5,7 +5,7 @@ use std::mem;
 
 use anyhow::Result;
 use dejavu::JobContext;
-use dejavu_std::{CommandOpts, command, debug};
+use dejavu_std::{check, debug};
 
 /// What the hosts of one run share.
 #[derive(Default)]
@@ -18,11 +18,7 @@ pub struct Kernels {
 impl dejavu::Shared for Kernels {}
 
 pub async fn get_kernels(ctx: &mut JobContext<'_>) -> Result<()> {
-    let read_only = CommandOpts {
-        read_only: true,
-        ..CommandOpts::default()
-    };
-    let release = command(ctx, "uname -r", read_only).await?.stdout.trim().to_owned();
+    let release = check(ctx, "uname", &["-r"]).await?.stdout.trim().to_owned();
     let host = ctx.host_name().to_owned();
     ctx.shared(|kernels: &mut Kernels| kernels.releases.push((host, release)));
 

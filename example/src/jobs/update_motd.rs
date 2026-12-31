@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use dejavu::{Config, JobContext};
-use dejavu_std::{FileOpts, debug, prompt, select, template, vars};
+use dejavu_std::{FileOpts, Template, debug, prompt, select, template};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
@@ -43,16 +43,15 @@ pub async fn update_motd(ctx: &mut JobContext<'_>, config: MotdConfig) -> Result
 
     debug(ctx, &format!("motd by {owner}, hosts {status}"));
 
-    let vars = vars! {
-        host = ctx.ssh_config().host,
-        environment = config.environment,
-        server_type = config.server_type,
-        tags,
-        fleet,
-        updated_at,
-        owner,
-        status,
-    };
-    template!(ctx, "templates/motd", TARGET_MOTD, &vars, FileOpts::default()).await?;
+    let motd = Template::new(include_str!("../../templates/motd"))
+        .set("host", &ctx.ssh_config().host)
+        .set("environment", &config.environment)
+        .set("server_type", &config.server_type)
+        .set("tags", tags)
+        .set("fleet", fleet)
+        .set("updated_at", updated_at)
+        .set("owner", owner)
+        .set("status", status);
+    template(ctx, motd, TARGET_MOTD, FileOpts::default()).await?;
     Ok(())
 }

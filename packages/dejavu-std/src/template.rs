@@ -4,26 +4,39 @@ use anyhow::{Context as _, Result, bail};
 use dejavu::{JobContext, TextValue};
 
 use crate::copy::Labeled;
-use crate::file::{FileOpts, FileOutcome, FileState, FileStep};
+use crate::file::{FileOpts, FileOutcome};
 
-/// The values that fill in a [`template!`](crate::template!), by name.
+/// A text with placeholders, and the values that fill them in.
 ///
-/// Make them with [`vars!`](crate::vars), or with [`TemplateVars::new`] and [`TemplateVars::set`].
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct TemplateVars {
+/// Each `{name}` in the text becomes the value [set](Self::set) for `name`.
+/// Write `{{` and `}}` for literal braces.
+///
+/// Rust's `include_str!` builds a file into the program. Its path is relative
+/// to the `.rs` file it is written in, and a missing file fails to compile:
+///
+/// ```ignore
+/// let config = Template::new(include_str!("../templates/sshd_config")).set("port", 22);
+/// template(ctx, config, "/etc/ssh/sshd_config", FileOpts::default()).await?;
+/// ```
+#[derive(Clone)]
+pub struct Template<'a> {
+    text: &'a str,
     values: BTreeMap<String, String>,
 }
 
-impl TemplateVars {
-    /// No values.
+impl<'a> Template<'a> {
+    /// The template `text`, without any values yet.
     #[must_use]
-    pub fn new() -> Self {
-        Self::default()
+    pub const fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            values: BTreeMap::new(),
+        }
     }
 
-    /// Set `name` to `value`, replacing any value it had: anything that
-    /// implements `Display`, or a [`Secret`](dejavu::Secret), which is masked
-    /// in the log.
+    /// Fill in `{name}` with `value`, in place of any value it had: anything
+    /// that implements `Display`, or a [`Secret`](dejavu::Secret), which is
+    /// masked in the log.
     #[must_use]
     #[expect(clippy::needless_pass_by_value, reason = "so numbers and texts can be written without a `&`")]
     pub fn set<TValue: TextValue>(mut self, name: &str, value: TValue) -> Self {
@@ -31,41 +44,24 @@ impl TemplateVars {
         self
     }
 
-    /// The value of `name`, if it has one.
-    #[must_use]
-    pub fn get(&self, name: &str) -> Option<&str> {
-        self.values.get(name).map(String::as_str)
+    /// The text, filled in.
+    ///
+    /// # Errors
+    ///
+    /// If a placeholder has no value, a `{` is not closed, or a `}` stands alone.
+    pub fn render(&self) -> Result<String> {
+        render(self.text, &self.values)
     }
 }
 
-/// Make [`TemplateVars`]. Each named value fills the placeholder of the same name; a
-/// name on its own uses the variable of that name.
-///
-/// ```ignore
-/// let port = 22;
-/// let vars = vars! { port };
-/// let vars = vars! { port = 22, users = users.join(",") };
-/// ```
-#[macro_export]
-macro_rules! vars {
-    // helper rules: pick the explicit value, or fall back to the variable with the same name
-    (@val $key:ident) => { $key };
-    (@val $key:ident, $val:expr) => { $val };
-
-    ($($key:ident $(= $val:expr)?),* $(,)?) => {
-        $crate::TemplateVars::new()
-            $(.set(stringify!($key), &$crate::vars!(@val $key $(, $val)?)))*
-    };
-}
-
-/// Fill in `text`: each `{name}` becomes the value of `name` in `vars`. Write
+/// Fill in `text`: each `{name}` becomes the value of `name` in `values`. Write
 /// `{{` and `}}` for literal braces.
 ///
 /// # Errors
 ///
-/// If a placeholder names no value in `vars`, a `{` is not closed, or a `}`
+/// If a placeholder names no value in `values`, a `{` is not closed, or a `}`
 /// stands alone.
-pub fn render(text: &str, vars: &TemplateVars) -> Result<String> {
+fn render(text: &str, values: &BTreeMap<String, String>) -> Result<String> {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -81,7 +77,7 @@ pub fn render(text: &str, vars: &TemplateVars) -> Result<String> {
                         None => bail!("a {{ is not closed by a }}"),
                     }
                 }
-                let value = vars
+                let value = values
                     .get(name.trim())
                     .with_context(|| format!("no value for {{{name}}}"))?;
                 out.push_str(value);
@@ -93,93 +89,50 @@ pub fn render(text: &str, vars: &TemplateVars) -> Result<String> {
     Ok(out)
 }
 
-/// Fill in the template file `src` of your crate and write it to `dest` on
-/// the job's host, and evaluate to a future of its [`FileOutcome`].
-///
-/// `src` is a string literal, relative to the directory of the `Cargo.toml` of
-/// the crate that calls this, so a collection's templates go with it. The file
-/// is built into the program, and must be UTF-8. `vars` fill it in as
-/// [`render`] says, and `dest` gets the owner and permissions of `opts`. Only
-/// what differs is changed.
-///
-/// ```ignore
-/// template!(ctx, "templates/sshd_config", "/etc/ssh/sshd_config", &vars! { port = 22 }, FileOpts::default()).await?;
-/// ```
+/// Fill in `template` and write it to `dest` on the job's host, with the
+/// owner and permissions of `opts`. Only what differs is changed.
 ///
 /// # Errors
 ///
-/// If `src` cannot be filled in, or for the reasons [`file`](crate::file)
-/// gives. A missing `src` fails to compile.
-#[macro_export]
-macro_rules! template {
-    ($ctx:expr, $src:literal, $dest:expr, $vars:expr, $opts:expr $(,)?) => {
-        $crate::__private::template(
-            $ctx,
-            ::core::concat!(::core::env!("CARGO_PKG_NAME"), ":", $src),
-            ::core::include_str!(::core::concat!(::core::env!("CARGO_MANIFEST_DIR"), "/", $src)),
-            $dest,
-            $vars,
-            $opts,
-        )
-    };
-}
-
-/// Fill in `text`, built in from the file `from`, and write it to `dest`.
-/// What [`template!`](crate::template!) runs.
-///
-/// # Errors
-///
-/// If `text` cannot be filled in, or for the reasons [`file`](crate::file) gives.
+/// If the template cannot be filled in, or for the reasons
+/// [`file`](crate::file()) gives.
 pub async fn template(
     ctx: &mut JobContext<'_>,
-    from: &str,
-    text: &str,
+    template: Template<'_>,
     dest: &str,
-    vars: &TemplateVars,
-    opts: FileOpts,
+    opts: FileOpts<'_>,
 ) -> Result<FileOutcome> {
-    let contents = render(text, vars).with_context(|| format!("filling in {from:?}"))?;
-    let step = FileStep {
-        path: dest.to_owned(),
-        state: FileState::Contents(contents.into_bytes()),
-        opts,
-    };
-    ctx.step(Labeled::new("template", from, step)).await
+    let contents = template
+        .render()
+        .with_context(|| format!("filling in the template for {dest:?}"))?;
+    ctx.step(Labeled::new("template", dest, contents.into_bytes(), opts)).await
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{TemplateVars, render};
+    use dejavu::Secret;
+
+    use super::Template;
 
     #[test]
     fn fills_in_placeholders_and_braces() {
-        let vars = TemplateVars::new().set("port", 22).set("user", "root");
-        let text = render("Port {port}\n{{ {user} }}\n", &vars).unwrap();
-        assert_eq!(text, "Port 22\n{ root }\n");
+        let text = Template::new("Port {port}\n{{ {user} }}\n").set("port", 22).set("user", "root");
+        assert_eq!(text.render().unwrap(), "Port 22\n{ root }\n");
     }
 
     #[test]
     fn takes_secrets() {
-        let password = dejavu::Secret::new("papaya-1");
-        let vars = TemplateVars::new().set("owned", password.clone()).set("borrowed", &password);
-        let text = render("{owned} {borrowed}", &vars).unwrap();
+        let password = Secret::new("papaya-1");
+        let text = Template::new("{owned} {borrowed}").set("borrowed", &password).set("owned", password);
+        let text = text.render().unwrap();
         assert_eq!(text, "papaya-1 papaya-1", "the host gets the real text");
         assert_eq!(dejavu::mask(&text), "******** ********", "the log does not");
     }
 
     #[test]
     fn rejects_unknown_and_unclosed() {
-        let vars = TemplateVars::new();
-        assert!(render("{missing}", &vars).is_err(), "unknown name");
-        assert!(render("{open", &vars).is_err(), "unclosed brace");
-        assert!(render("close}", &vars).is_err(), "lone closing brace");
-    }
-
-    #[test]
-    fn macro_takes_names_and_values() {
-        let port = 22;
-        let vars = crate::vars! { port, host = "a" };
-        assert_eq!(vars.get("port"), Some("22"));
-        assert_eq!(vars.get("host"), Some("a"));
+        assert!(Template::new("{missing}").render().is_err(), "unknown name");
+        assert!(Template::new("{open").render().is_err(), "unclosed brace");
+        assert!(Template::new("close}").render().is_err(), "lone closing brace");
     }
 }

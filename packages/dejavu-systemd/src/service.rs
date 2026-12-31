@@ -38,14 +38,39 @@ impl ServiceState {
     }
 }
 
-/// What else [`service()`] makes true of a unit. `None` leaves it as it is.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// Whether a unit starts at boot. Units without an `[Install]` section, such
+/// as `static` ones, can be neither and are left as they are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AtBoot {
+    /// As it is.
+    #[default]
+    Unchanged,
+    /// It starts at boot, as after `systemctl enable`.
+    Enabled,
+    /// It does not start at boot, as after `systemctl disable`.
+    Disabled,
+}
+
+/// Whether a unit is masked, so nothing can start it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mask {
+    /// As it is.
+    #[default]
+    Unchanged,
+    /// Nothing can start it.
+    Masked,
+    /// It can be started.
+    Unmasked,
+}
+
+/// What else [`service()`] makes true of a unit. What you leave out stays as
+/// it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ServiceOpts {
-    /// Whether it starts at boot. Units without an `[Install]` section, such
-    /// as `static` ones, can be neither and are left as they are.
-    pub enabled: Option<bool>,
-    /// Whether it is masked, so nothing can start it.
-    pub masked: Option<bool>,
+    /// Whether it starts at boot.
+    pub at_boot: AtBoot,
+    /// Whether it is masked.
+    pub mask: Mask,
     /// Run `systemctl daemon-reload` first if the unit's files changed since
     /// systemd read them, such as after writing a new version of it.
     pub daemon_reload: bool,
@@ -69,7 +94,7 @@ pub struct ServiceStep {
 impl ServiceStep {
     /// Fail if what was asked for contradicts itself.
     fn check(&self) -> Result<()> {
-        if self.opts.masked == Some(true) && (self.state.runs() || self.opts.enabled == Some(true)) {
+        if self.opts.mask == Mask::Masked && (self.state.runs() || self.opts.at_boot == AtBoot::Enabled) {
             bail!("{} cannot be masked and also started or enabled", self.name);
         }
         Ok(())
@@ -82,7 +107,7 @@ impl ServiceStep {
         if self.opts.daemon_reload && status.needs_reload {
             actions.push(ServiceAction::DaemonReload);
         }
-        if self.opts.masked == Some(false) && status.masked() {
+        if self.opts.mask == Mask::Unmasked && status.masked() {
             actions.push(ServiceAction::Unmask);
         }
         actions
@@ -91,18 +116,18 @@ impl ServiceStep {
     /// What must happen after [`Self::prepare`], given the state then, in the
     /// order to run it.
     fn converge(&self, status: &UnitStatus) -> Result<Vec<ServiceAction>> {
-        let wants_unit = self.state.runs() || self.opts.enabled == Some(true);
+        let wants_unit = self.state.runs() || self.opts.at_boot == AtBoot::Enabled;
         if status.missing() && wants_unit {
             bail!("there is no unit {}; is the name right, and was systemd reloaded?", self.name);
         }
-        if status.masked() && self.opts.masked != Some(false) && wants_unit {
-            bail!("{} is masked; set masked to Some(false) to unmask it", self.name);
+        if status.masked() && self.opts.mask != Mask::Unmasked && wants_unit {
+            bail!("{} is masked; set `mask: Mask::Unmasked` to unmask it", self.name);
         }
         let mut actions = Vec::new();
-        match self.opts.enabled {
-            Some(true) if status.disabled() => actions.push(ServiceAction::Enable),
-            Some(false) if status.enabled() => actions.push(ServiceAction::Disable),
-            Some(_) | None => {}
+        match self.opts.at_boot {
+            AtBoot::Enabled if status.disabled() => actions.push(ServiceAction::Enable),
+            AtBoot::Disabled if status.enabled() => actions.push(ServiceAction::Disable),
+            AtBoot::Unchanged | AtBoot::Enabled | AtBoot::Disabled => {}
         }
         let running = status.running();
         match self.state {
@@ -113,7 +138,7 @@ impl ServiceStep {
             ServiceState::Reloaded => actions.push(ServiceAction::Start),
             ServiceState::Started | ServiceState::Stopped | ServiceState::Any => {}
         }
-        if self.opts.masked == Some(true) && !status.masked() {
+        if self.opts.mask == Mask::Masked && !status.masked() {
             actions.push(ServiceAction::Mask);
         }
         Ok(actions)
@@ -124,21 +149,21 @@ impl ServiceStep {
     fn after(&self, status: &UnitStatus) -> UnitStatus {
         let mut after = status.clone();
         after.needs_reload = after.needs_reload && !self.opts.daemon_reload;
-        if self.opts.masked == Some(false) && status.masked() {
+        if self.opts.mask == Mask::Unmasked && status.masked() {
             "loaded".clone_into(&mut after.load);
             "(unmasked)".clone_into(&mut after.file);
         }
-        match self.opts.enabled {
-            Some(true) if after.disabled() || after.file == "(unmasked)" => "enabled".clone_into(&mut after.file),
-            Some(false) if after.enabled() || after.file == "(unmasked)" => "disabled".clone_into(&mut after.file),
-            Some(_) | None => {}
+        match self.opts.at_boot {
+            AtBoot::Enabled if after.disabled() || after.file == "(unmasked)" => "enabled".clone_into(&mut after.file),
+            AtBoot::Disabled if after.enabled() || after.file == "(unmasked)" => "disabled".clone_into(&mut after.file),
+            AtBoot::Unchanged | AtBoot::Enabled | AtBoot::Disabled => {}
         }
         if self.state.runs() {
             "active".clone_into(&mut after.active);
         } else if self.state == ServiceState::Stopped && !after.stopped() {
             "inactive".clone_into(&mut after.active);
         }
-        if self.opts.masked == Some(true) {
+        if self.opts.mask == Mask::Masked {
             "masked".clone_into(&mut after.load);
             "masked".clone_into(&mut after.file);
         }
@@ -150,11 +175,20 @@ impl Step for ServiceStep {
     type Output = ServiceOutcome;
 
     fn summary(&self) -> String {
-        let flag = |value: Option<bool>, yes: &'static str, no: &'static str| value.map(|on| if on { yes } else { no });
+        let mask = match self.opts.mask {
+            Mask::Unchanged => None,
+            Mask::Masked => Some("masked"),
+            Mask::Unmasked => Some("unmasked"),
+        };
+        let at_boot = match self.opts.at_boot {
+            AtBoot::Unchanged => None,
+            AtBoot::Enabled => Some("enabled"),
+            AtBoot::Disabled => Some("disabled"),
+        };
         let parts: Vec<&str> = [
             self.opts.daemon_reload.then_some("daemon-reload"),
-            flag(self.opts.masked, "masked", "unmasked"),
-            flag(self.opts.enabled, "enabled", "disabled"),
+            mask,
+            at_boot,
             self.state.name(),
         ]
         .into_iter()

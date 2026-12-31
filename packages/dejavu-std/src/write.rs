@@ -5,12 +5,30 @@ use crate::file::FileOpts;
 use crate::stat::{Meta, stat};
 use crate::{exec, exec_checked, write_file};
 
-/// Change the owner and permissions of `path` to those of `opts`. Gives
+/// Who may do what with a file. `None` leaves it as it is.
+pub struct Access<'a> {
+    mode: Option<u32>,
+    owner: Option<&'a str>,
+    group: Option<&'a str>,
+}
+
+impl<'a> Access<'a> {
+    /// What `opts` asks for.
+    pub fn of(opts: &FileOpts<'a>) -> Self {
+        Self {
+            mode: Some(opts.mode).filter(|mode| *mode != 0),
+            owner: Some(opts.owner).filter(|owner| !owner.is_empty()),
+            group: Some(opts.group).filter(|group| !group.is_empty()),
+        }
+    }
+}
+
+/// Change the owner and permissions of `path` to those of `access`. Gives
 /// whether anything changed.
-pub async fn apply_opts(client: &SshClient, path: &str, opts: &FileOpts, meta: &Meta) -> Result<bool> {
-    let owner = opts.owner.as_ref().filter(|owner| **owner != meta.owner);
-    let group = opts.group.as_ref().filter(|group| **group != meta.group);
-    let mode_differs = opts.mode.is_some_and(|mode| mode != meta.mode);
+pub async fn set_access(client: &SshClient, path: &str, access: &Access<'_>, meta: &Meta) -> Result<bool> {
+    let owner = access.owner.filter(|owner| *owner != meta.owner);
+    let group = access.group.filter(|group| *group != meta.group);
+    let mode_differs = access.mode.is_some_and(|mode| mode != meta.mode);
     if let Some(owner) = owner {
         let command = HostCommand::new("chown").arg("--").arg(owner).arg(path);
         exec_checked(client, &command, &format!("changing the owner of {path:?}")).await?;
@@ -21,7 +39,7 @@ pub async fn apply_opts(client: &SshClient, path: &str, opts: &FileOpts, meta: &
     }
     let ownership_changed = owner.is_some() || group.is_some();
     // Also after chown or chgrp, which may clear the setuid and setgid bits.
-    if let Some(mode) = opts.mode
+    if let Some(mode) = access.mode
         && (mode_differs || ownership_changed)
     {
         let command = HostCommand::new("chmod").arg("--").arg(&format!("{mode:o}")).arg(path);
@@ -38,7 +56,7 @@ pub async fn replace_file(
     client: &SshClient,
     path: &str,
     contents: &[u8],
-    opts: &FileOpts,
+    opts: &FileOpts<'_>,
     existing: Option<&Meta>,
 ) -> Result<()> {
     let target = match existing {
@@ -61,26 +79,26 @@ async fn fill_and_move(
     temp: &str,
     target: &str,
     contents: &[u8],
-    opts: &FileOpts,
+    opts: &FileOpts<'_>,
     existing: Option<&Meta>,
 ) -> Result<()> {
     write_file(client, temp, contents).await?;
     let meta = stat(client, temp)
         .await?
         .with_context(|| format!("{temp:?} is gone after it was made"))?;
-    let mode = match opts.mode.or_else(|| existing.map(|meta| meta.mode)) {
+    let asked = Access::of(opts);
+    let mode = match asked.mode.or_else(|| existing.map(|meta| meta.mode)) {
         Some(mode) => mode,
         None => default_mode(client).await?,
     };
-    let wanted = FileOpts {
+    let wanted = Access {
         mode: Some(mode),
-        owner: opts.owner.clone().or_else(|| existing.map(|meta| meta.owner.clone())),
-        group: opts.group.clone().or_else(|| existing.map(|meta| meta.group.clone())),
-        validate: None,
-        no_log: opts.no_log,
+        owner: asked.owner.or_else(|| existing.map(|meta| meta.owner.as_str())),
+        group: asked.group.or_else(|| existing.map(|meta| meta.group.as_str())),
     };
-    apply_opts(client, temp, &wanted, &meta).await?;
-    if let Some(validate) = &opts.validate {
+    set_access(client, temp, &wanted, &meta).await?;
+    let validate = opts.validate;
+    if !validate.is_empty() {
         let command = HostCommand::shell(&validate.replace("%s", &quote(temp)));
         let what = format!("validating the new {target:?} with {validate:?}");
         exec_checked(client, &command, &what).await?;

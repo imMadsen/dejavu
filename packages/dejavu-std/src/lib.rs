@@ -1,21 +1,26 @@
 //! Ready-made steps for jobs, and the place to look when writing your own.
 //!
-//! There are four commands. Each one runs a [`Step`](dejavu::Step) with
+//! Each of these runs a [`Step`](dejavu::Step) with
 //! [`JobContext::step`](dejavu::JobContext::step) and returns an error instead of
 //! panicking, so a job passes it on with `?`:
 //!
 //! ```ignore
-//! let release = command(ctx, "uname -r", CommandOpts::default()).await?;
+//! let release = check(ctx, "uname", &["-r"]).await?;
+//! run(ctx, "systemctl", &["reload", "ssh"]).await?;
+//! let users = command(ctx, "getent passwd | wc -l", CommandOpts::default()).await?;
 //! file(ctx, "/etc/motd", FileState::Contents("Welcome\n".into()), FileOpts::default()).await?;
 //! file(ctx, "/etc/motd", FileState::Absent, FileOpts::default()).await?;
 //! file(ctx, "/var/cache/app", FileState::DirectoryOnly(Vec::new()), FileOpts::default()).await?;
-//! copy!(ctx, "files/nginx.conf", "/etc/nginx/nginx.conf", FileOpts::default()).await?;
-//! template!(ctx, "templates/sshd_config", "/etc/ssh/sshd_config", &vars! { port = 22 }, FileOpts::default()).await?;
+//! copy(ctx, include_bytes!("../files/nginx.conf"), "/etc/nginx/nginx.conf", FileOpts::default()).await?;
+//! let config = Template::new(include_str!("../templates/sshd_config")).set("port", 22);
+//! template(ctx, config, "/etc/ssh/sshd_config", FileOpts { mode: 0o644, ..FileOpts::default() }).await?;
 //! ```
 //!
-//! [`copy!`] and [`template!`] build the file into the program. Its path is
-//! relative to the `Cargo.toml` of the crate that calls them, so a collection
-//! can carry its own files.
+//! Rust's `include_str!` and `include_bytes!` build a file into the program, so
+//! a collection carries its own. The path is relative to the `.rs` file.
+//!
+//! [`check`] only looks at the host, and [`run`] changes it. [`command`] takes
+//! options and shell command lines.
 //!
 //! A job can also ask whoever runs it, for an `Option` field of a config.
 //! If an override set the field on this host, such as one in the inventory or
@@ -42,17 +47,17 @@
 //! sleep(ctx, Duration::from_secs(5)).await?;
 //! ```
 //!
-//! [`file()`], [`copy!`] and [`template!`] change the host only where it differs
+//! [`file()`], [`copy()`] and [`template()`] change the host only where it differs
 //! from what was asked for, and their [`FileOutcome`] says whether they did.
 //!
-//! # Writing your own command
+//! # Writing your own step
 //!
-//! 1. Make a type that holds what the command needs, like [`FileStep`].
+//! 1. Make a type that holds what the step needs, like [`FileStep`].
 //! 2. Implement [`Step`](dejavu::Step) for it. [`summary`](dejavu::Step::summary) is the line step mode
 //!    shows, and [`apply`](dejavu::Step::apply) does the work.
 //!    Its [`StepOutcome`](dejavu::StepOutcome) says whether the host changed, which
 //!    the run's report counts.
-//! 3. If the command changes state that can be shown as text, also implement
+//! 3. If the step changes state that can be shown as text, also implement
 //!    [`preview`](dejavu::Step::preview): the state before and after, which step
 //!    mode shows as a diff.
 //! 4. Optionally add a function that runs it: `ctx.step(YourStep { .. }).await`.
@@ -72,20 +77,14 @@ mod stat;
 mod template;
 mod write;
 
-pub use command::{CommandOpts, CommandOutput, CommandStep, command};
+pub use command::{CommandOpts, CommandOutput, CommandStep, check, command, run};
+pub use copy::copy;
 pub use dejavu::quote;
 pub use file::{FileOpts, FileOutcome, FileState, FileStep, file};
 pub use print::{PrintHook, Printer, debug};
 pub use question::{Answer, Answers, Question, QuestionHook, QuestionKind, confirm, prompt, select};
 pub use sleep::sleep;
-pub use template::{TemplateVars, render};
-
-/// What the macros of this crate use. Not part of its API.
-#[doc(hidden)]
-pub mod __private {
-    pub use crate::copy::copy;
-    pub use crate::template::template;
-}
+pub use template::{Template, template};
 
 use anyhow::{Context as _, Result, ensure};
 use dejavu::{HostCommand, HostCommandOutput, SshClient};
@@ -114,12 +113,12 @@ async fn exec_with_input(client: &SshClient, command: &HostCommand, input: &[u8]
 /// If the SSH connection fails or the command exits with another status.
 async fn exec_checked(client: &SshClient, command: &HostCommand, what: &str) -> Result<HostCommandOutput> {
     let output = exec(client, command).await?;
-    check(&output, what)?;
+    check_status(&output, what)?;
     Ok(output)
 }
 
 /// Fail with the command's stderr if it did not exit with status 0.
-fn check(output: &HostCommandOutput, what: &str) -> Result<()> {
+fn check_status(output: &HostCommandOutput, what: &str) -> Result<()> {
     ensure!(
         output.status.success(),
         "{what} failed with {}: {}",
@@ -151,5 +150,5 @@ async fn read_file_unlogged(client: &SshClient, path: &str) -> Result<Option<Vec
 async fn write_file(client: &SshClient, path: &str, contents: &[u8]) -> Result<()> {
     let command = HostCommand::shell(&format!("cat > {}", quote(path)));
     let output = exec_with_input(client, &command, contents).await?;
-    check(&output, &format!("writing {path:?}"))
+    check_status(&output, &format!("writing {path:?}"))
 }

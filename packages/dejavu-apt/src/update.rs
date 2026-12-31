@@ -10,11 +10,11 @@ use crate::{apt_get, exec_checked};
 const STAMP: &str = "/var/lib/apt/periodic/update-success-stamp";
 
 /// When [`apt_update`] updates the package lists.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AptUpdateOpts {
-    /// Skip the update if the last one was less than this long ago. `None`
-    /// updates on every run.
-    pub max_age: Option<Duration>,
+    /// Update only if the last one was at least this long ago. Zero, the
+    /// default, updates on every run.
+    pub if_older_than: Duration,
 }
 
 /// Update the package lists with `apt-get update`. It counts as a change only
@@ -62,13 +62,13 @@ async fn fingerprint(client: &SshClient) -> Result<String> {
 impl AptUpdateStep {
     /// Whether the last update is recent enough to skip this one.
     async fn fresh(&self, client: &SshClient) -> Result<bool> {
-        let Some(max_age) = self.opts.max_age else {
+        if self.opts.if_older_than.is_zero() {
             return Ok(false);
-        };
+        }
         let command = HostCommand::shell(&format!("stat -c %Y {STAMP} 2>/dev/null; echo; date +%s"));
         let output = exec_checked(client, &command, "reading when apt last updated").await?;
         let (stamp, now) = output.split_once("\n\n").unwrap_or(("", output.as_str()));
-        Ok(age(stamp, now)?.is_some_and(|age| age < max_age))
+        Ok(age(stamp, now)?.is_some_and(|age| age < self.opts.if_older_than))
     }
 }
 
@@ -76,10 +76,11 @@ impl Step for AptUpdateStep {
     type Output = bool;
 
     fn summary(&self) -> String {
-        self.opts.max_age.map_or_else(
-            || "apt update".to_owned(),
-            |max_age| format!("apt update (if older than {})", short(max_age)),
-        )
+        if self.opts.if_older_than.is_zero() {
+            "apt update".to_owned()
+        } else {
+            format!("apt update (if older than {})", short(self.opts.if_older_than))
+        }
     }
 
     async fn apply(&self, client: &SshClient) -> Result<StepOutcome<bool>> {
@@ -102,7 +103,7 @@ impl Step for AptUpdateStep {
 }
 
 /// Update the package lists on the job's host, unless
-/// [`AptUpdateOpts::max_age`] says they are recent enough. Gives whether the
+/// [`AptUpdateOpts::if_older_than`] says they are recent enough. Gives whether the
 /// lists changed.
 ///
 /// # Errors

@@ -5,13 +5,13 @@
 //! changes. In step mode, each shows the unit's state before and after.
 //!
 //! ```ignore
-//! let on = ServiceOpts { enabled: Some(true), ..ServiceOpts::default() };
+//! let on = ServiceOpts { at_boot: AtBoot::Enabled, ..ServiceOpts::default() };
 //! service(ctx, "nginx", ServiceState::Started, on).await?;
 //! service(ctx, "nginx", ServiceState::Reloaded, ServiceOpts::default()).await?;
-//! let off = ServiceOpts { enabled: Some(false), masked: Some(true), ..ServiceOpts::default() };
+//! let off = ServiceOpts { at_boot: AtBoot::Disabled, mask: Mask::Masked, ..ServiceOpts::default() };
 //! service(ctx, "telnet.socket", ServiceState::Stopped, off).await?;
 //!
-//! // After writing a unit file, such as with dejavu-std's `copy!`:
+//! // After writing a unit file, such as with dejavu-std's `copy`:
 //! daemon_reload(ctx, DaemonReload::IfNeeded).await?;
 //! service(ctx, "app", ServiceState::Started, on).await?;
 //! ```
@@ -19,7 +19,8 @@
 //! To restart a unit only when its config changed, look at what wrote it:
 //!
 //! ```ignore
-//! if copy!(ctx, "files/nginx.conf", "/etc/nginx/nginx.conf", FileOpts::default()).await?.changed() {
+//! let config = include_bytes!("../files/nginx.conf");
+//! if copy(ctx, config, "/etc/nginx/nginx.conf", FileOpts::default()).await?.changed() {
 //!     service(ctx, "nginx", ServiceState::Restarted, ServiceOpts::default()).await?;
 //! }
 //! ```
@@ -37,7 +38,7 @@ mod service;
 mod status;
 
 pub use reload::{DaemonReload, DaemonReloadStep, daemon_reload};
-pub use service::{ServiceOpts, ServiceState, ServiceStep, service};
+pub use service::{AtBoot, Mask, ServiceOpts, ServiceState, ServiceStep, service};
 
 use anyhow::{Context as _, Result, ensure};
 use dejavu::{HostCommand, SshClient};

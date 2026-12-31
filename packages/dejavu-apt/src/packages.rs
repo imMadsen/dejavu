@@ -30,10 +30,10 @@ impl PackageState {
 }
 
 /// How [`apt()`] installs packages.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AptOpts {
-    /// Leave out the packages the installed ones recommend, which apt
-    /// installs by default.
+    /// Install only the packages and what they need to work. By default apt
+    /// also installs what they recommend, which is often more than you want.
     pub skip_recommends: bool,
 }
 

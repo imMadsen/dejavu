@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use dejavu::{Config, JobContext};
-use dejavu_std::{FileOpts, template, vars};
+use dejavu_std::{FileOpts, Template, template};
 
 use crate::steps::{UserOpts, group, user};
 
@@ -45,11 +45,13 @@ pub async fn setup_team(ctx: &mut JobContext<'_>, config: TeamConfig) -> Result<
         };
         user(ctx, member, opts).await?;
     }
-    let vars = vars! { team = config.team, members = config.members.join(", ") };
+    let greeting = Template::new(include_str!("../../templates/team.sh"))
+        .set("team", &config.team)
+        .set("members", config.members.join(", "));
     let readable = FileOpts {
-        mode: Some(0o644),
+        mode: 0o644,
         ..FileOpts::default()
     };
-    template!(ctx, "templates/team.sh", TARGET_PROFILE, &vars, readable).await?;
+    template(ctx, greeting, TARGET_PROFILE, readable).await?;
     Ok(())
 }

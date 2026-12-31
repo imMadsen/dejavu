@@ -41,12 +41,32 @@ impl HostCommand {
         self
     }
 
+    /// Add each of `args`, as [`Self::arg`] does.
+    #[must_use]
+    pub fn args(self, args: &[&str]) -> Self {
+        args.iter().fold(self, |command, arg| command.arg(arg))
+    }
+
     /// What the login shell of the host is sent.
     pub(crate) fn wire(&self) -> String {
         match &self.kind {
             CommandKind::Program(words) => join_words(words),
             CommandKind::Shell(line) => format!("sh -c {}", quote(line)),
         }
+    }
+}
+
+/// A shell command line, as [`HostCommand::shell`] makes it.
+impl From<&str> for HostCommand {
+    fn from(line: &str) -> Self {
+        Self::shell(line)
+    }
+}
+
+/// A shell command line, as [`HostCommand::shell`] makes it.
+impl From<&String> for HostCommand {
+    fn from(line: &String) -> Self {
+        Self::shell(line)
     }
 }
 

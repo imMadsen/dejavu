@@ -2,7 +2,7 @@ use anyhow::{Context as _, Result, bail};
 use dejavu::{HostCommand, JobContext, SshClient, Step, StepOutcome, StepPreview, has_secret};
 
 use crate::stat::{Kind, Meta, entries, stat};
-use crate::write::{apply_opts, replace_file};
+use crate::write::{Access, replace_file, set_access};
 use crate::{exec_checked, read_file, read_file_unlogged};
 
 /// Shown for what a file held before, when it is to hold a secret.
@@ -29,20 +29,39 @@ pub enum FileState {
     Contents(Vec<u8>),
 }
 
-/// The owner and permissions of a file or directory. Each one left at `None`
-/// stays as it is, or as the host makes it for a new file.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct FileOpts {
+/// The owner and permissions of a file or directory.
+///
+/// Set only what you care about, and leave the rest to the default:
+///
+/// ```
+/// use dejavu_std::FileOpts;
+///
+/// let sudoers = FileOpts {
+///     owner: "root",
+///     group: "root",
+///     mode: 0o440,
+///     validate: "visudo -cqf %s",
+///     ..FileOpts::default()
+/// };
+/// ```
+///
+/// An owner, group or mode left out stays as it is for something that exists.
+/// Something new belongs to the user of the SSH login, with the mode the host
+/// gives new files. An empty text or a mode of `0` is the same as leaving it
+/// out, so check a value that comes from a config.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct FileOpts<'a> {
     /// The permission bits, such as `0o644`.
-    pub mode: Option<u32>,
+    pub mode: u32,
     /// The owning user, by name or id.
-    pub owner: Option<String>,
+    pub owner: &'a str,
     /// The owning group, by name or id.
-    pub group: Option<String>,
+    pub group: &'a str,
     /// A shell command that checks new contents before they replace the
     /// file, such as `sshd -t -f %s`: `%s` is the path of the new file. If it
-    /// fails, the file is left as it was. Only for [`FileState::Contents`].
-    pub validate: Option<String>,
+    /// fails, the file is left as it was. For files that can lock you out or
+    /// break the host. Only for [`FileState::Contents`].
+    pub validate: &'a str,
     /// Keep the contents, old and new, out of the log, and show no diff. For
     /// contents dejavu cannot tell are secret, such as a file of passwords;
     /// a [`Secret`](dejavu::Secret) in them is masked by itself.
@@ -72,16 +91,16 @@ impl FileOutcome {
 /// Step mode shows a diff of the file's contents; a change of only the owner
 /// or permissions is not in the diff, but still counts.
 #[derive(Clone)]
-pub struct FileStep {
+pub struct FileStep<'a> {
     /// The path on the host.
     pub path: String,
     /// What should be there.
     pub state: FileState,
     /// Its owner and permissions. Not used for [`FileState::Absent`].
-    pub opts: FileOpts,
+    pub opts: FileOpts<'a>,
 }
 
-impl FileStep {
+impl FileStep<'_> {
     /// Make the path's kind match the state, for every state but
     /// [`FileState::Contents`]. Gives whether anything changed.
     async fn apply_kind(&self, client: &SshClient, meta: Option<&Meta>) -> Result<bool> {
@@ -136,7 +155,7 @@ impl FileStep {
             Some(meta) if meta.kind == Kind::Directory => bail!("{:?} is a directory, not a file", self.path),
             Some(Meta { kind: Kind::Other(other), .. }) => bail!("{:?} is a {other}", self.path),
             Some(meta) if self.read(client).await?.as_deref() == Some(contents) => {
-                apply_opts(client, &self.path, &self.opts, meta).await
+                set_access(client, &self.path, &Access::of(&self.opts), meta).await
             }
             _ => {
                 replace_file(client, &self.path, contents, &self.opts, meta).await?;
@@ -191,7 +210,7 @@ fn listing(names: &[String]) -> String {
     text
 }
 
-impl Step for FileStep {
+impl Step for FileStep<'_> {
     type Output = FileOutcome;
 
     fn summary(&self) -> String {
@@ -254,7 +273,7 @@ impl Step for FileStep {
                 let made = self.apply_kind(client, before.as_ref()).await?;
                 let after = if made { stat(client, &self.path).await? } else { before };
                 let meta = after.with_context(|| format!("{:?} is gone after it was made", self.path))?;
-                apply_opts(client, &self.path, &self.opts, &meta).await? || made
+                set_access(client, &self.path, &Access::of(&self.opts), &meta).await? || made
             }
         };
         let output = if changed { FileOutcome::Changed } else { FileOutcome::Unchanged };
@@ -263,13 +282,20 @@ impl Step for FileStep {
 }
 
 /// The options that are set, for a step's summary, such as `mode=0644, owner=root`.
-pub fn opts_text(opts: &FileOpts) -> Vec<String> {
-    let mode = opts.mode.map(|mode| format!("mode={mode:04o}"));
-    let owner = opts.owner.as_ref().map(|owner| format!("owner={owner}"));
-    let group = opts.group.as_ref().map(|group| format!("group={group}"));
-    let validate = opts.validate.as_ref().map(|validate| format!("validate={validate}"));
-    let no_log = opts.no_log.then(|| "no log".to_owned());
-    [mode, owner, group, validate, no_log].into_iter().flatten().collect()
+pub fn opts_text(opts: &FileOpts<'_>) -> Vec<String> {
+    let mut parts = Vec::new();
+    if opts.mode != 0 {
+        parts.push(format!("mode={:04o}", opts.mode));
+    }
+    for (name, value) in [("owner", opts.owner), ("group", opts.group), ("validate", opts.validate)] {
+        if !value.is_empty() {
+            parts.push(format!("{name}={value}"));
+        }
+    }
+    if opts.no_log {
+        parts.push("no log".to_owned());
+    }
+    parts
 }
 
 /// Make `path` on the job's host what `state` says, with the owner and
@@ -284,7 +310,7 @@ pub async fn file(
     ctx: &mut JobContext<'_>,
     path: &str,
     state: FileState,
-    opts: FileOpts,
+    opts: FileOpts<'_>,
 ) -> Result<FileOutcome> {
     ctx
         .step(FileStep {

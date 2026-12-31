@@ -171,7 +171,8 @@ pub password: Option<Secret>,
 
 ```rust
 let password = prompt(ctx, "Password of the app user?", |c: &AppConfig| &c.password).await?;
-template!(ctx, "templates/app.conf", "/etc/app.conf", &vars! { password }, FileOpts::default()).await?;
+let conf = Template::new(include_str!("../../templates/app.conf")).set("password", password);
+template(ctx, conf, "/etc/app.conf", FileOpts { mode: 0o600, ..FileOpts::default() }).await?;
 ```
 
 - **Changing a secret, such as escaping it, makes a new text.** Use `map`, so
@@ -195,20 +196,44 @@ The building blocks are in `dejavu_std`:
 | Function | What it does |
 | --- | --- |
 | `file(ctx, path, state, opts)` | Makes sure a path has the given contents, is a directory, holds only some files, or is absent |
-| `copy!(ctx, "local", remote, opts)` | Copies a file from your project to the host |
-| `template!(ctx, "local", remote, &vars, opts)` | Like `copy!`, with `{name}` placeholders filled in. Make the values with `vars! { port = 22 }` |
-| `command(ctx, "cmd", opts)` | Runs a shell command and returns its output |
+| `copy(ctx, include_bytes!("..."), remote, opts)` | Copies a file from your project to the host |
+| `template(ctx, template, remote, opts)` | Writes a file with its `{name}` placeholders filled in: `Template::new(include_str!("...")).set("port", 22)` |
+| `check(ctx, "sshd", &["-t"])` | Runs a program that only looks at the host, and returns its output. Never counts as a change |
+| `run(ctx, "systemctl", &["reload", "ssh"])` | Runs a program that changes the host. Always counts as a change |
+| `command(ctx, "a \| b", opts)` | Runs a shell command line, or a program with options such as a directory or stdin |
 | `prompt`, `confirm`, `select` | Read an `Option` config field, and ask for it once per run if no override set it |
 | `debug(ctx, "text")` | Writes a line to the run's log |
 
-`copy!` and `template!` build the file into your program. The path is a
-string written in the call, relative to the folder with your `Cargo.toml`, and the
-file is found whatever directory you run from. Change a template and
-`cargo run` rebuilds.
+`include_str!` and `include_bytes!` are Rust's own: they build the file into
+your program, so it is found whatever directory you run from. The path is
+relative to the `.rs` file you write it in, and a wrong one does not compile.
+Change a template and `cargo run` rebuilds.
 
-`file`, `copy!` and `template!` return an outcome with `.changed()`, so you can
-act only when something actually changed. `FileOpts` sets the owner, the mode,
-and a `validate` command that checks a file before it replaces the old one.
+`file`, `copy` and `template` return an outcome with `.changed()`, so you can
+act only when something actually changed.
+
+`FileOpts` says who owns the file and who may use it. Set only what you care
+about:
+
+```rust
+let sudoers = FileOpts {
+    owner: "root",
+    group: "root",
+    mode: 0o440,
+    validate: "visudo -cqf %s",
+    ..FileOpts::default()
+};
+```
+
+| Left out | New file | Existing file |
+| --- | --- | --- |
+| `owner`, `group` | The user of the SSH login | Stay as they are |
+| `mode` | What the host gives new files, usually `0644` | Stays as it is |
+| `validate` | No check | No check |
+
+`validate` runs a command on the new contents before they replace the file, with
+`%s` as their path. If it fails, the old file stays. An empty owner or a mode of
+`0` is the same as leaving it out, so check values that come from a config.
 
 From `ctx` you can also read the host's tags, the whole inventory and the run's
 targets. One job can run another by calling it: see
@@ -312,8 +337,8 @@ src/
   implement it for your own enums.
 - **Give configs names that are unique**, such as `PostgresConfig` rather
   than `Config`, so `-e` needs no full name.
-- **Files stay private.** `copy!` and `template!` build them into the program
-  from the collection's own folder. Users cannot replace them, so make
+- **Files stay private.** `include_str!` and `include_bytes!` build them into
+  the program from the collection's own folder. Users cannot replace them, so make
   anything that should differ a config field.
 - **Steps** are written as [dejavu-std's lib.rs](packages/dejavu-std/src/lib.rs)
   describes, and exported as functions.
@@ -330,15 +355,16 @@ It is what lets you run a job on all your hosts without worrying.
 1. **Describe the result, not the actions.** Use `file`, `copy` and `template`
    to say what a file should contain. Avoid shell commands like `echo ... >> file`,
    which append again on every run.
-2. **Treat `command` as a last resort.** dejavu cannot tell whether a command
-   changed anything, so it always counts as a change. If a command only reads,
-   such as a check or `uname -r`, set `read_only: true` in its `CommandOpts`.
+2. **Treat `run` and `command` as a last resort.** dejavu cannot tell whether a
+   command changed anything, so they always count as a change. If a command only
+   looks, such as `uname -r`, use `check`, or set `read_only: true` in its
+   `CommandOpts`.
 3. **Check before you change.** If you must use a command, first look at the
    host with a read-only command, and only act when needed. Prefer commands
    that are safe to repeat, such as `mkdir -p` or `systemctl enable`.
 4. **React to changes.** Restart or reload a service only when its config
    changed: `if outcome.changed() { ... }`. This replaces Ansible's handlers.
-5. **Validate before replacing.** Use `FileOpts { validate: Some("sshd -t -f %s".into()), .. }`
+5. **Validate before replacing.** Use `FileOpts { validate: "sshd -t -f %s", .. }`
    for configs that can lock you out. A broken file is then never put in place.
 6. **Own whole directories when you can.** `FileState::DirectoryOnly(names)`
    removes anything you did not put there, so old files do not linger.
@@ -371,7 +397,7 @@ checked by the compiler before anything touches a host.
 | `when:` | `if` |
 | `loop:` | `for` |
 | Handlers, `notify:` | `if outcome.changed() { ... }` |
-| Facts | Not gathered automatically. Run a read-only `command` |
+| Facts | Not gathered automatically. Read them with `check` |
 | `no_log: true` | A `Secret` config field, or `no_log: true` in `FileOpts` or `CommandOpts` |
 | `vars_prompt` | An `Option` config field read with `prompt`, `confirm` or `select` |
 | `--limit` | `--limit` (hosts or tags) |

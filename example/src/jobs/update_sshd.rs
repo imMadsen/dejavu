@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use dejavu::{Config, JobContext};
-use dejavu_std::{CommandOpts, FileOpts, FileState, command, confirm, file, template, vars};
+use dejavu_std::{FileOpts, FileState, Template, check, confirm, file, run, template};
 
 /// The variables of this job. Override them in the inventory, or with
 /// `-e SshdConfig.port=2200` on the command line.
@@ -35,30 +35,27 @@ const TARGET_DROP_IN: &str = "dejavu.conf";
 pub async fn update_sshd(ctx: &mut JobContext<'_>, config: SshdConfig) -> Result<()> {
     // An invalid sshd_config is never put in place.
     let validated = FileOpts {
-        validate: Some("sshd -t -f %s".into()),
+        validate: "sshd -t -f %s",
         ..FileOpts::default()
     };
-    let vars = vars! { port = config.port };
-    let main = template!(ctx, "templates/sshd_config", TARGET_SSHD_CONFIG, &vars, validated).await?;
+    let sshd_config = Template::new(include_str!("../../templates/sshd_config")).set("port", config.port);
+    let main = template(ctx, sshd_config, TARGET_SSHD_CONFIG, validated).await?;
 
     // Only our drop-in, so every host ends up the same.
     let only_ours = FileState::DirectoryOnly(vec![TARGET_DROP_IN.into()]);
     let dir = file(ctx, TARGET_DROP_IN_DIR, only_ours, FileOpts::default()).await?;
 
-    let vars = vars! { users = config.allowed_users.join(",") };
+    let ours = Template::new(include_str!("../../templates/sshd_drop_in_config"))
+        .set("users", config.allowed_users.join(","));
     let dest = format!("{TARGET_DROP_IN_DIR}/{TARGET_DROP_IN}");
-    let drop_in = template!(ctx, "templates/sshd_drop_in_config", &dest, &vars, FileOpts::default()).await?;
+    let drop_in = template(ctx, ours, &dest, FileOpts::default()).await?;
 
     // A drop-in cannot be checked on its own, so check the whole config, on
     // every run: a broken config keeps failing the job until it is fixed.
-    let check = CommandOpts {
-        read_only: true,
-        ..CommandOpts::default()
-    };
-    command(ctx, "sshd -t", check).await?;
+    check(ctx, "sshd", &["-t"]).await?;
     let changed = main.changed() || dir.changed() || drop_in.changed();
     if changed && confirm(ctx, "Reload sshd where its config changed?", |c: &SshdConfig| &c.reload).await? {
-        command(ctx, "systemctl reload ssh", CommandOpts::default()).await?;
+        run(ctx, "systemctl", &["reload", "ssh"]).await?;
     }
     Ok(())
 }

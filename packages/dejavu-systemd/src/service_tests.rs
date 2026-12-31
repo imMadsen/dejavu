@@ -19,7 +19,7 @@ fn step(state: ServiceState, opts: ServiceOpts) -> ServiceStep {
 
 fn enabled(on: bool) -> ServiceOpts {
     ServiceOpts {
-        enabled: Some(on),
+        at_boot: if on { AtBoot::Enabled } else { AtBoot::Disabled },
         ..ServiceOpts::default()
     }
 }
@@ -63,7 +63,7 @@ fn leaves_static_units_alone() {
 fn stops_before_masking() {
     let running = status("loaded", "active", "enabled");
     let opts = ServiceOpts {
-        masked: Some(true),
+        mask: Mask::Masked,
         ..ServiceOpts::default()
     };
     assert_eq!(step(ServiceState::Stopped, opts).converge(&running).unwrap(), vec![
@@ -77,7 +77,7 @@ fn unmasks_and_reloads_first() {
     let mut masked = status("masked", "inactive", "masked");
     masked.needs_reload = true;
     let opts = ServiceOpts {
-        masked: Some(false),
+        mask: Mask::Unmasked,
         daemon_reload: true,
         ..ServiceOpts::default()
     };
@@ -96,8 +96,8 @@ fn refuses_what_cannot_be() {
     step(ServiceState::Started, ServiceOpts::default()).converge(&missing).unwrap_err();
     assert_eq!(step(ServiceState::Stopped, enabled(false)).converge(&missing).unwrap(), Vec::new());
     let opts = ServiceOpts {
-        masked: Some(true),
-        enabled: Some(true),
+        mask: Mask::Masked,
+        at_boot: AtBoot::Enabled,
         daemon_reload: false,
     };
     step(ServiceState::Any, opts).check().unwrap_err();
