@@ -158,6 +158,36 @@ including `-e`, set it, and once per run for every host that needs it:
 let owner = prompt(ctx, "Who looks after these hosts?", |c: &MotdConfig| &c.owner).await?;
 ```
 
+### Passwords and other secrets
+
+Make the field a `Secret`. It is then not shown while it is typed, and dejavu
+writes `********` wherever its text would appear: in the run's log, diffs,
+commands, their output, errors and `show-config`.
+
+```rust
+/// Asked for where no override sets it.
+pub password: Option<Secret>,
+```
+
+```rust
+let password = prompt(ctx, "Password of the app user?", |c: &AppConfig| &c.password).await?;
+template!(ctx, "templates/app.conf", "/etc/app.conf", &vars! { password }, FileOpts::default()).await?;
+```
+
+- **Changing a secret, such as escaping it, makes a new text.** Use `map`, so
+  that is masked too: `password.map(|text| text.replace('\'', "''"))`.
+- **Give it to a command on stdin**, with `stdin` in its `CommandOpts`. A
+  command line can be seen by other users of the host. `password.reveal()`
+  gives the real text.
+- **When a file with a secret changes, its old contents are not shown**, as
+  they may hold the old secret.
+- **For what dejavu cannot know is secret**, such as a file full of passwords
+  or a key made on the host, set `no_log: true` in the `FileOpts` or
+  `CommandOpts`. The log then shows what ran and how it ended, but no diff,
+  output or error details.
+- **`-e AppConfig.password=...` ends up in your shell's history.** Prefer to be
+  asked.
+
 ### What a job can use
 
 The building blocks are in `dejavu_std`:
@@ -314,6 +344,7 @@ checked by the compiler before anything touches a host.
 | `loop:` | `for` |
 | Handlers, `notify:` | `if outcome.changed() { ... }` |
 | Facts | Not gathered automatically. Run a read-only `command` |
+| `no_log: true` | A `Secret` config field, or `no_log: true` in `FileOpts` or `CommandOpts` |
 | `vars_prompt` | An `Option` config field read with `prompt`, `confirm` or `select` |
 | `--limit` | `--limit` (hosts or tags) |
 | `--check --diff` | `--step` shows each diff and waits for your approval |

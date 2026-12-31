@@ -9,11 +9,20 @@ use futures_util::future::{Either, select};
 use crate::hooks::Hooks;
 use crate::inventory::Inventory;
 use crate::job::Stopped;
+use crate::secret::mask;
 use crate::shared::{Shared, SharedValues};
 use crate::ssh::{SshClient, SshConfig};
-use crate::step::{Step, StepChange, StepVerdict};
+use crate::step::{Step, StepChange, StepPreview, StepVerdict};
 use crate::sync::RunControl;
 use crate::vars::Vars;
+
+fn mask_preview(preview: StepPreview) -> StepPreview {
+    let mask = |text: String| mask(&text).into_owned();
+    StepPreview {
+        before: preview.before.map(mask),
+        after: preview.after.map(mask),
+    }
+}
 
 /// One host of a run: its connection, and what ran on it.
 pub struct HostRun {
@@ -143,16 +152,20 @@ impl<'run, THost, TTag> JobContext<'run, THost, TTag> {
     /// of [`Step::preview`] or [`Step::apply`], each with the step's summary
     /// as context.
     pub async fn step<TStep: Step>(&mut self, step: TStep) -> Result<TStep::Output> {
-        let summary = step.summary();
+        let summary = mask(&step.summary()).into_owned();
         let run = self.run;
         if self.host_run.stopped || run.control.is_stopped() {
             return Err(self.stop(&summary));
         }
         if let Some(hook) = &run.hooks.step {
-            let preview = step
-                .preview(&self.host_run.client)
-                .await
-                .with_context(|| summary.clone())?;
+            let preview = if step.no_log() {
+                None
+            } else {
+                step.preview(&self.host_run.client)
+                    .await
+                    .with_context(|| summary.clone())?
+                    .map(mask_preview)
+            };
             let change = StepChange { summary, preview };
             // Another host may stop the run while this one waits for an answer.
             let verdict = {
@@ -174,10 +187,16 @@ impl<'run, THost, TTag> JobContext<'run, THost, TTag> {
 
     async fn apply<TStep: Step>(&mut self, step: &TStep, summary: &str) -> Result<TStep::Output> {
         self.host_run.steps += 1;
-        let outcome = step
-            .apply(&self.host_run.client)
-            .await
-            .with_context(|| summary.to_owned())?;
+        let client = &self.host_run.client;
+        let outcome = if step.no_log() {
+            client.hide_output(true);
+            let applied = step.apply(client).await;
+            client.hide_output(false);
+            applied.ok().context("failed; the details are hidden by no_log")
+        } else {
+            step.apply(client).await
+        };
+        let outcome = outcome.with_context(|| summary.to_owned())?;
         if outcome.changed {
             self.host_run.changed += 1;
         }

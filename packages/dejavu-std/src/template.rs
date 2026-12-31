@@ -1,8 +1,7 @@
 use std::collections::BTreeMap;
-use std::fmt::Display;
 
 use anyhow::{Context as _, Result, bail};
-use dejavu::JobContext;
+use dejavu::{JobContext, TextValue};
 
 use crate::copy::Labeled;
 use crate::file::{FileOpts, FileOutcome, FileState, FileStep};
@@ -22,10 +21,13 @@ impl TemplateVars {
         Self::default()
     }
 
-    /// Set `name` to `value` as [`Display`] writes it, replacing any value it had.
+    /// Set `name` to `value`, replacing any value it had: anything that
+    /// implements `Display`, or a [`Secret`](dejavu::Secret), which is masked
+    /// in the log.
     #[must_use]
-    pub fn set<TValue: Display>(mut self, name: &str, value: TValue) -> Self {
-        self.values.insert(name.to_owned(), value.to_string());
+    #[expect(clippy::needless_pass_by_value, reason = "so numbers and texts can be written without a `&`")]
+    pub fn set<TValue: TextValue>(mut self, name: &str, value: TValue) -> Self {
+        self.values.insert(name.to_owned(), value.to_text());
         self
     }
 
@@ -154,6 +156,15 @@ mod tests {
         let vars = TemplateVars::new().set("port", 22).set("user", "root");
         let text = render("Port {port}\n{{ {user} }}\n", &vars).unwrap();
         assert_eq!(text, "Port 22\n{ root }\n");
+    }
+
+    #[test]
+    fn takes_secrets() {
+        let password = dejavu::Secret::new("papaya-1");
+        let vars = TemplateVars::new().set("owned", password.clone()).set("borrowed", &password);
+        let text = render("{owned} {borrowed}", &vars).unwrap();
+        assert_eq!(text, "papaya-1 papaya-1", "the host gets the real text");
+        assert_eq!(dejavu::mask(&text), "******** ********", "the log does not");
     }
 
     #[test]

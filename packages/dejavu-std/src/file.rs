@@ -1,9 +1,12 @@
 use anyhow::{Context as _, Result, bail};
-use dejavu::{HostCommand, JobContext, SshClient, Step, StepOutcome, StepPreview};
+use dejavu::{HostCommand, JobContext, SshClient, Step, StepOutcome, StepPreview, has_secret};
 
 use crate::stat::{Kind, Meta, entries, stat};
 use crate::write::{apply_opts, replace_file};
-use crate::{exec_checked, read_file};
+use crate::{exec_checked, read_file, read_file_unlogged};
+
+/// Shown for what a file held before, when it is to hold a secret.
+const HIDDEN: &str = "(the old contents are hidden, as they may hold an old secret)\n";
 
 /// What [`file()`] makes of a path on the host.
 #[derive(Clone, PartialEq, Eq)]
@@ -40,6 +43,10 @@ pub struct FileOpts {
     /// file, such as `sshd -t -f %s`: `%s` is the path of the new file. If it
     /// fails, the file is left as it was. Only for [`FileState::Contents`].
     pub validate: Option<String>,
+    /// Keep the contents, old and new, out of the log, and show no diff. For
+    /// contents dejavu cannot tell are secret, such as a file of passwords;
+    /// a [`Secret`](dejavu::Secret) in them is masked by itself.
+    pub no_log: bool,
 }
 
 /// Whether a file step changed its host.
@@ -128,7 +135,7 @@ impl FileStep {
         match meta {
             Some(meta) if meta.kind == Kind::Directory => bail!("{:?} is a directory, not a file", self.path),
             Some(Meta { kind: Kind::Other(other), .. }) => bail!("{:?} is a {other}", self.path),
-            Some(meta) if read_file(client, &self.path).await?.as_deref() == Some(contents) => {
+            Some(meta) if self.read(client).await?.as_deref() == Some(contents) => {
                 apply_opts(client, &self.path, &self.opts, meta).await
             }
             _ => {
@@ -138,12 +145,33 @@ impl FileStep {
         }
     }
 
+    /// Whether the contents to write have a [`Secret`](dejavu::Secret) in them.
+    fn has_secret(&self) -> bool {
+        matches!(&self.state, FileState::Contents(contents) if has_secret(&String::from_utf8_lossy(contents)))
+    }
+
+    /// The file's contents on the host, kept out of the log if a secret is
+    /// to be written: they may hold an old one.
+    async fn read(&self, client: &SshClient) -> Result<Option<Vec<u8>>> {
+        if self.has_secret() {
+            read_file_unlogged(client, &self.path).await
+        } else {
+            read_file(client, &self.path).await
+        }
+    }
+
     /// What is at the path, as text to diff.
     async fn describe_current(&self, client: &SshClient, meta: &Meta) -> Result<String> {
         Ok(match (&self.state, &meta.kind) {
             (FileState::Absent | FileState::Contents(_), Kind::File) => {
-                let contents = read_file(client, &self.path).await?.unwrap_or_default();
-                String::from_utf8_lossy(&contents).into_owned()
+                let contents = self.read(client).await?.unwrap_or_default();
+                let unchanged = matches!(&self.state, FileState::Contents(wanted) if *wanted == contents);
+                if self.has_secret() && !unchanged {
+                    // It may hold an old password, which nothing masks.
+                    HIDDEN.to_owned()
+                } else {
+                    String::from_utf8_lossy(&contents).into_owned()
+                }
             }
             (FileState::DirectoryOnly(_), Kind::Directory) => listing(&entries(client, &self.path).await?),
             (_, Kind::File) => "file\n".to_owned(),
@@ -180,6 +208,10 @@ impl Step for FileStep {
             parts.extend(opts_text(&self.opts));
         }
         format!("file {} ({})", self.path, parts.join(", "))
+    }
+
+    fn no_log(&self) -> bool {
+        self.opts.no_log
     }
 
     /// Text contents, or the kind of thing at the path when there are none to
@@ -236,7 +268,8 @@ pub fn opts_text(opts: &FileOpts) -> Vec<String> {
     let owner = opts.owner.as_ref().map(|owner| format!("owner={owner}"));
     let group = opts.group.as_ref().map(|group| format!("group={group}"));
     let validate = opts.validate.as_ref().map(|validate| format!("validate={validate}"));
-    [mode, owner, group, validate].into_iter().flatten().collect()
+    let no_log = opts.no_log.then(|| "no log".to_owned());
+    [mode, owner, group, validate, no_log].into_iter().flatten().collect()
 }
 
 /// Make `path` on the job's host what `state` says, with the owner and

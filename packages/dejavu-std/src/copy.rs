@@ -30,6 +30,10 @@ impl Step for Labeled {
         self.summary.clone()
     }
 
+    fn no_log(&self) -> bool {
+        self.step.no_log()
+    }
+
     async fn preview(&self, client: &SshClient) -> Result<Option<StepPreview>> {
         self.step.preview(client).await
     }

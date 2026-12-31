@@ -9,6 +9,7 @@ use crate::hooks::Hooks;
 use crate::inventory::Inventory;
 use crate::job::Job;
 use crate::report::{HostNotice, HostReport, JobOutcome, RunReport};
+use crate::secret::{mask_command, mask_error, mask_output};
 use crate::shared::SharedValues;
 use crate::ssh::{SshClient, SshConfig};
 use crate::sync::RunControl;
@@ -107,7 +108,7 @@ async fn run_on_host<THost: Display + Clone, TTag>(
     if let Some(hook) = &run.hooks.command {
         let (hook, name) = (Rc::clone(hook), name.clone());
         client.set_observer(Box::new(move |command, output| {
-            hook.after_command(&name, command, output);
+            hook.after_command(&name, &mask_command(command), &mask_output(output));
         }));
     }
     let mut host_run = HostRun {
@@ -134,7 +135,7 @@ async fn run_on_host<THost: Display + Clone, TTag>(
         // Also when the job went on after a step was stopped.
         _ if host_run.stopped => JobOutcome::Stopped { steps, changed },
         Ok(()) => JobOutcome::Ok { steps, changed },
-        Err(error) => JobOutcome::Failed { error, steps, changed },
+        Err(error) => JobOutcome::Failed { error: mask_error(error), steps, changed },
     };
     if let Err(err) = host_run.client.close().await {
         notices.push(HostNotice::DisconnectFailed(err));

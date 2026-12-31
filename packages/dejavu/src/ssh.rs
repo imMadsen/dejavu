@@ -1,5 +1,6 @@
 //! An SSH connection to a host, built on russh.
 
+use std::cell::Cell;
 use std::future::{self, Future};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -49,6 +50,8 @@ pub struct SshClient {
     config: SshConfig,
     session: client::Handle<HostKeyVerifier>,
     observer: Option<CommandObserver>,
+    /// Whether the observer sees commands without their output.
+    output_hidden: Cell<bool>,
     learned_host_key: Option<LearnedHostKey>,
 }
 
@@ -115,6 +118,7 @@ impl SshClient {
             config: target.clone(),
             session,
             observer: None,
+            output_hidden: Cell::new(false),
             learned_host_key,
         })
     }
@@ -122,6 +126,25 @@ impl SshClient {
     /// Call `observer` after every command that runs to the end.
     pub(crate) fn set_observer(&mut self, observer: CommandObserver) {
         self.observer = Some(observer);
+    }
+
+    /// Whether to hide the output of the commands that follow from the observer.
+    pub(crate) fn hide_output(&self, hidden: bool) {
+        self.output_hidden.set(hidden);
+    }
+
+    /// Run a command as [`Self::exec`] does, but log only the command and how
+    /// it ended, not its output. For reading what must not be seen but is no
+    /// [`Secret`](crate::Secret) yet, such as a file with an old password.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::exec`] does.
+    pub async fn exec_unlogged(&self, command: &HostCommand) -> Result<HostCommandOutput> {
+        let hidden = self.output_hidden.replace(true);
+        let output = self.exec(command).await;
+        self.output_hidden.set(hidden);
+        output
     }
 
     /// Disconnect from the host.
@@ -188,9 +211,23 @@ impl SshClient {
             stderr,
         };
         if let Some(observer) = &self.observer {
-            observer(command, &output);
+            if self.output_hidden.get() {
+                observer(command, &hidden_output(&output));
+            } else {
+                observer(command, &output);
+            }
         }
         Ok(output)
+    }
+}
+
+/// What the log shows of an output that is hidden.
+fn hidden_output(output: &HostCommandOutput) -> HostCommandOutput {
+    let hide = |text: &[u8]| if text.is_empty() { Vec::new() } else { b"(hidden)\n".to_vec() };
+    HostCommandOutput {
+        status: output.status.clone(),
+        stdout: hide(&output.stdout),
+        stderr: hide(&output.stderr),
     }
 }
 

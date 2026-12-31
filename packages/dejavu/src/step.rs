@@ -23,6 +23,15 @@ pub trait Step {
         Ok(None)
     }
 
+    /// Whether to keep what the step reads and writes out of the log: no
+    /// preview is made, and the output of its commands and the details of its
+    /// error are hidden. The summary, the commands and how they ended are
+    /// still logged. Not needed for a [`Secret`](crate::Secret), which is
+    /// masked by itself.
+    fn no_log(&self) -> bool {
+        false
+    }
+
     /// Make the change on the host.
     async fn apply(&self, client: &SshClient) -> Result<StepOutcome<Self::Output>>;
 }

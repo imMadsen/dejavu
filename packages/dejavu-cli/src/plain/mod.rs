@@ -1,6 +1,7 @@
 //! Output for a terminal that is not interactive: a run printed as it goes, or
 //! a saved run printed whole.
 
+mod hidden;
 mod prompt;
 mod question;
 mod recap;

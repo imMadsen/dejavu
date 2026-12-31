@@ -1,7 +1,7 @@
 use anyhow::Result;
 use dejavu::{HostCommand, HostExitStatus, JobContext, SshClient, Step, StepOutcome, quote};
 
-use crate::{check, exec};
+use crate::{check, exec_with_input};
 
 /// How [`command`] runs its command.
 #[derive(Clone, Default)]
@@ -14,6 +14,14 @@ pub struct CommandOpts {
     /// The command only looks at the host, such as a check, so the run does
     /// not count it as a change.
     pub read_only: bool,
+    /// What the command reads from its stdin, such as a password for `psql`.
+    /// It is never logged, and unlike the command line, other users of the
+    /// host cannot see it.
+    pub stdin: Option<String>,
+    /// Keep the command's output, and the details of its error, out of the
+    /// log. The command itself is still logged. Not needed for a
+    /// [`Secret`](dejavu::Secret), which is masked by itself.
+    pub no_log: bool,
 }
 
 /// What a command gave back. Its output is read as UTF-8, with anything else
@@ -65,8 +73,13 @@ impl Step for CommandStep {
         format!("$ {}", self.line())
     }
 
+    fn no_log(&self) -> bool {
+        self.opts.no_log
+    }
+
     async fn apply(&self, client: &SshClient) -> Result<StepOutcome<CommandOutput>> {
-        let output = exec(client, &HostCommand::shell(&self.line())).await?;
+        let input = self.opts.stdin.as_deref().unwrap_or_default().as_bytes();
+        let output = exec_with_input(client, &HostCommand::shell(&self.line()), input).await?;
         if !self.opts.allow_failure {
             check(&output, &format!("{:?}", self.cmd))?;
         }

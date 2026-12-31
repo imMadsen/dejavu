@@ -15,7 +15,11 @@ ratatui = "0.30"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 similar = "3"
-tokio = { version = "1", features = ["macros", "sync"] }
+tokio = { version = "1", features = ["macros", "rt", "signal", "sync"] }
+
+# To not show a secret while it is typed.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["stdio", "termios"] }
 
 # Lint policy. Keep this block identical in every package's Cargo.toml
 # (packages/dejavu, packages/dejavu-std, packages/dejavu-cli, example,

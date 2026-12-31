@@ -76,7 +76,7 @@ pub use command::{CommandOpts, CommandOutput, CommandStep, command};
 pub use dejavu::quote;
 pub use file::{FileOpts, FileOutcome, FileState, FileStep, file};
 pub use print::{PrintHook, Printer, debug};
-pub use question::{Answers, Question, QuestionHook, QuestionKind, confirm, prompt, select};
+pub use question::{Answer, Answers, Question, QuestionHook, QuestionKind, confirm, prompt, select};
 pub use sleep::sleep;
 pub use template::{TemplateVars, render};
 
@@ -96,8 +96,13 @@ use dejavu::{HostCommand, HostCommandOutput, SshClient};
 ///
 /// If the SSH connection fails, for example because the host went away.
 async fn exec(client: &SshClient, command: &HostCommand) -> Result<HostCommandOutput> {
+    exec_with_input(client, command, &[]).await
+}
+
+/// As [`exec`], with `input` as the command's stdin.
+async fn exec_with_input(client: &SshClient, command: &HostCommand, input: &[u8]) -> Result<HostCommandOutput> {
     client
-        .exec(command)
+        .exec_with_input(command, input)
         .await
         .with_context(|| format!("running {command} over SSH"))
 }
@@ -131,13 +136,20 @@ async fn read_file(client: &SshClient, path: &str) -> Result<Option<Vec<u8>>> {
     Ok(output.status.success().then_some(output.stdout))
 }
 
+/// As [`read_file`], but the log does not show the contents.
+async fn read_file_unlogged(client: &SshClient, path: &str) -> Result<Option<Vec<u8>>> {
+    let command = HostCommand::new("cat").arg("--").arg(path);
+    let output = client
+        .exec_unlogged(&command)
+        .await
+        .with_context(|| format!("running {command} over SSH"))?;
+    Ok(output.status.success().then_some(output.stdout))
+}
+
 /// Write `contents` to the file at `path` on the host, replacing what was there.
 /// The contents go over stdin, so they may be any size and need not be text.
 async fn write_file(client: &SshClient, path: &str, contents: &[u8]) -> Result<()> {
     let command = HostCommand::shell(&format!("cat > {}", quote(path)));
-    let output = client
-        .exec_with_input(&command, contents)
-        .await
-        .with_context(|| format!("running {command} over SSH"))?;
+    let output = exec_with_input(client, &command, contents).await?;
     check(&output, &format!("writing {path:?}"))
 }

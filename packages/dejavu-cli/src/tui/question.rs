@@ -55,12 +55,12 @@ impl QuestionGate {
         };
         let answer = match (&current.question.kind, key.code) {
             (_, KeyCode::Esc) => Some(None),
-            (QuestionKind::Text, KeyCode::Enter) => Some(Some(current.typed.clone())),
-            (QuestionKind::Text, KeyCode::Backspace) => {
+            (QuestionKind::Text | QuestionKind::Secret, KeyCode::Enter) => Some(Some(current.typed.clone())),
+            (QuestionKind::Text | QuestionKind::Secret, KeyCode::Backspace) => {
                 current.typed.pop();
                 None
             }
-            (QuestionKind::Text, KeyCode::Char(typed)) => {
+            (QuestionKind::Text | QuestionKind::Secret, KeyCode::Char(typed)) => {
                 current.typed.push(typed);
                 None
             }
@@ -89,6 +89,7 @@ impl QuestionGate {
         match self.open.borrow().first().map(|open| &open.question.kind) {
             Some(QuestionKind::Confirm) => "y yes · n no · esc leave unanswered, which stops the run",
             Some(QuestionKind::Select(_)) => "↑↓ choose · enter answer · esc leave unanswered, which stops the run",
+            Some(QuestionKind::Secret) => "type the answer, which is not shown · enter answer · esc leave unanswered, which stops the run",
             Some(QuestionKind::Text) | None => "type the answer · enter answer · esc leave unanswered, which stops the run",
         }
     }
@@ -101,9 +102,14 @@ impl QuestionGate {
         };
         let mut lines = vec![Line::from(current.question.message.clone()).bold(), Line::from("")];
         match &current.question.kind {
-            QuestionKind::Text => {
+            QuestionKind::Text | QuestionKind::Secret => {
+                let shown = if matches!(current.question.kind, QuestionKind::Secret) {
+                    "•".repeat(current.typed.chars().count())
+                } else {
+                    current.typed.clone()
+                };
                 lines.push(Line::from(vec![
-                    Span::from(current.typed.clone()).bold(),
+                    Span::from(shown).bold(),
                     Span::from("█").cyan(),
                 ]));
             }

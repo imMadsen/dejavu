@@ -35,6 +35,7 @@ impl QuestionPrompt {
         );
         match &question.kind {
             QuestionKind::Text => text.push_str(": "),
+            QuestionKind::Secret => text.push_str(" (not shown as you type): "),
             QuestionKind::Confirm => text.push_str(&paint.paint(BOLD, " [y/n]: ")),
             QuestionKind::Select(options) => {
                 let numbered: Vec<String> = (1..)
@@ -64,6 +65,10 @@ impl QuestionHook for QuestionPrompt {
     fn ask<'a>(&'a self, question: &'a Question) -> BoxFuture<'a, Result<String>> {
         Box::pin(async move {
             let mut lines = self.stdin.turn().await;
+            let hidden = match question.kind {
+                QuestionKind::Secret => self.stdin.hide_typing()?,
+                QuestionKind::Text | QuestionKind::Confirm | QuestionKind::Select(_) => None,
+            };
             let answer = loop {
                 {
                     let mut stderr = std::io::stderr().lock();
@@ -79,6 +84,11 @@ impl QuestionHook for QuestionPrompt {
                     Err(err) => writeln!(std::io::stderr(), "{}", self.painter.paint(RED, &format!("{err:#}")))?,
                 }
             };
+            if let Some(hidden) = hidden {
+                drop(hidden);
+                // The Enter that ended the answer was not shown either.
+                writeln!(std::io::stderr())?;
+            }
             drop(lines);
             let config = &question.config;
             answer.with_context(|| format!("{:?} has no answer; set it with -e {config}.FIELD=...", question.message))

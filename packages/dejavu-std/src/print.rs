@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use dejavu::JobContext;
+use dejavu::{JobContext, mask};
 
 /// Shows what a job prints, such as in the run's log.
 pub trait PrintHook {
@@ -30,9 +30,10 @@ impl Printer {
 /// `debug(ctx, &format!("kernel {release}"))`. It is shown with this
 /// host's name, and is not a step: nothing waits for approval.
 ///
-/// A run without a [`Printer`] drops it.
+/// A [`Secret`](dejavu::Secret) in it is masked. A run without a [`Printer`]
+/// drops it.
 pub fn debug<THost, TTag>(ctx: &JobContext<'_, THost, TTag>, message: &str) {
     if let Some(printer) = ctx.extension::<Printer>() {
-        printer.hook.print(ctx.host_name(), message);
+        printer.hook.print(ctx.host_name(), &mask(message));
     }
 }

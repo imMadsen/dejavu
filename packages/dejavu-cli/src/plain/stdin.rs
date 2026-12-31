@@ -3,7 +3,10 @@
 use std::cell::OnceCell;
 use std::io::{BufRead as _, IsTerminal as _};
 
+use anyhow::Result;
 use tokio::sync::{Mutex, MutexGuard, mpsc};
+
+use super::hidden::HiddenTyping;
 
 pub type StdinReceiver = mpsc::UnboundedReceiver<String>;
 
@@ -31,6 +34,12 @@ impl StdinLines {
             while lines.try_recv().is_ok() {}
         }
         lines
+    }
+
+    /// Stop showing what is typed, until the result is dropped. `None` if
+    /// stdin is not a terminal, which shows nothing anyway.
+    pub fn hide_typing(&self) -> Result<Option<HiddenTyping>> {
+        if self.interactive { HiddenTyping::start().map(Some) } else { Ok(None) }
     }
 }
 

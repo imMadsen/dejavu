@@ -77,6 +77,7 @@ async fn fill_and_move(
         owner: opts.owner.clone().or_else(|| existing.map(|meta| meta.owner.clone())),
         group: opts.group.clone().or_else(|| existing.map(|meta| meta.group.clone())),
         validate: None,
+        no_log: opts.no_log,
     };
     apply_opts(client, temp, &wanted, &meta).await?;
     if let Some(validate) = &opts.validate {

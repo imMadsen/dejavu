@@ -8,7 +8,7 @@ use std::ptr;
 use std::rc::Rc;
 
 use anyhow::{Context as _, Result, bail};
-use dejavu::{BoxFuture, Config, JobContext, short_type_name};
+use dejavu::{BoxFuture, Config, JobContext, Secret, short_type_name};
 use tokio::sync::Mutex;
 
 /// What a question takes for an answer.
@@ -16,6 +16,8 @@ use tokio::sync::Mutex;
 pub enum QuestionKind {
     /// Any text.
     Text,
+    /// Any text, which must not be shown while it is typed.
+    Secret,
     /// Yes or no.
     Confirm,
     /// One of these options.
@@ -52,7 +54,7 @@ impl Question {
     /// If `answer` is not one this question takes.
     pub fn check(&self, answer: &str) -> Result<String> {
         match &self.kind {
-            QuestionKind::Text => Ok(answer.to_owned()),
+            QuestionKind::Text | QuestionKind::Secret => Ok(answer.to_owned()),
             QuestionKind::Confirm => match answer.trim().to_ascii_lowercase().as_str() {
                 "y" | "yes" | "true" | "1" => Ok("yes".to_owned()),
                 "n" | "no" | "false" | "0" => Ok("no".to_owned()),
@@ -161,30 +163,58 @@ async fn ask<THost, TTag>(ctx: &mut JobContext<'_, THost, TTag>, key: FieldKey, 
     ctx.unless_stopped(&what, answers.answer(key, question)).await
 }
 
-/// The text of a config field, such as
-/// `prompt(ctx, "Who looks after these hosts?", |c: &MotdConfig| &c.owner)`;
-/// asked for if no override set it on this host.
+/// What [`prompt`] can ask for: a `String`, or a [`Secret`], which is not
+/// shown while it is typed.
+pub trait Answer: Clone {
+    /// How to ask for it.
+    const KIND: QuestionKind;
+
+    /// The answer `text` stands for.
+    fn from_text(text: String) -> Self;
+}
+
+impl Answer for String {
+    const KIND: QuestionKind = QuestionKind::Text;
+
+    fn from_text(text: String) -> Self {
+        text
+    }
+}
+
+impl Answer for Secret {
+    const KIND: QuestionKind = QuestionKind::Secret;
+
+    fn from_text(text: String) -> Self {
+        Self::new(&text)
+    }
+}
+
+/// The text of a config field, asked for if no override set it on this host.
+///
+/// Such as `prompt(ctx, "Who looks after these hosts?", |c: &MotdConfig| &c.owner)`.
+/// If the field is a [`Secret`], what is typed is not shown.
 ///
 /// # Errors
 ///
 /// If `field` does not return a field of the config, the run takes no
 /// [`Answers`] or has nobody to ask, the [`QuestionHook`] fails, or the run
 /// was stopped meanwhile.
-pub async fn prompt<THost, TTag, TConfig, TField>(
+pub async fn prompt<THost, TTag, TConfig, TAnswer, TField>(
     ctx: &mut JobContext<'_, THost, TTag>,
     message: &str,
     field: TField,
-) -> Result<String>
+) -> Result<TAnswer>
 where
     THost: PartialEq + Display,
     TTag: Ord + Display,
     TConfig: Config,
-    TField: Fn(&TConfig) -> &Option<String>,
+    TAnswer: Answer,
+    TField: Fn(&TConfig) -> &Option<TAnswer>,
 {
-    let question = Question::new::<TConfig>(message, QuestionKind::Text);
+    let question = Question::new::<TConfig>(message, TAnswer::KIND);
     match find(ctx, &field)? {
         Found::Set(value) => Ok(value),
-        Found::Unset(key) => ask(ctx, key, &question).await,
+        Found::Unset(key) => Ok(TAnswer::from_text(ask(ctx, key, &question).await?)),
     }
 }
 
