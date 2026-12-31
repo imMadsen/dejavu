@@ -78,18 +78,18 @@ dejavu::tags! {
 async fn main() -> Result<()> {
     let inventory = Inventory::new(Host::all())
         // Overrides: server type
-        .override_(Tag::Global, |c: &mut MotdConfig| c.server_type = "Unknown".into())
-        .override_(Tag::Database, |c: &mut MotdConfig| c.server_type = "Database".into())
-        .override_(Tag::Application, |c: &mut MotdConfig| c.server_type = "Application".into())
+        .override_config(Tag::Global, |c: &mut MotdConfig| c.server_type = "Unknown".into())
+        .override_config(Tag::Database, |c: &mut MotdConfig| c.server_type = "Database".into())
+        .override_config(Tag::Application, |c: &mut MotdConfig| c.server_type = "Application".into())
         // Overrides: environment
-        .override_(Tag::Development, |c: &mut MotdConfig| c.environment = "DEVELOPMENT: go nuts".into())
-        .override_(Tag::Production, |c: &mut MotdConfig| c.environment = "PRODUCTION: be careful".into())
+        .override_config(Tag::Development, |c: &mut MotdConfig| c.environment = "DEVELOPMENT: go nuts".into())
+        .override_config(Tag::Production, |c: &mut MotdConfig| c.environment = "PRODUCTION: be careful".into())
         // Overrides: the team, from the dejavu-team collection
-        .override_(Tag::Global, |c: &mut TeamConfig| {
+        .override_config(Tag::Global, |c: &mut TeamConfig| {
             c.team = "ops".into();
             c.members = vec!["ana".into(), "bo".into()];
         })
-        .override_(Tag::Development, |c: &mut TeamConfig| c.members.push("intern".into()))
+        .override_config(Tag::Development, |c: &mut TeamConfig| c.members.push("intern".into()))
         // Jobs
         .job("update_sshd", update_sshd)
         .job("update_motd", update_motd)

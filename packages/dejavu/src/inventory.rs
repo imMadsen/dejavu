@@ -103,7 +103,7 @@ impl<THost, TTag> Inventory<THost, TTag> {
 
     /// Change `TConfig` on the hosts of `target`: a tag or a host.
     #[must_use]
-    pub fn override_<TConfig, TTarget, TApply>(mut self, target: TTarget, apply: TApply) -> Self
+    pub fn override_config<TConfig, TTarget, TApply>(mut self, target: TTarget, apply: TApply) -> Self
     where
         TConfig: Config,
         TTarget: Into<OverrideTarget<THost, TTag>>,

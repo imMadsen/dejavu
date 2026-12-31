@@ -142,7 +142,7 @@ Then add it in two places:
    any overrides it needs:
 
 ```rust
-.override_(Tag::Production, |c: &mut BannerConfig| c.text = "Production. Be careful.".into())
+.override_config(Tag::Production, |c: &mut BannerConfig| c.text = "Production. Be careful.".into())
 .job("install_banner", install_banner)
 ```
 
@@ -220,7 +220,7 @@ their configs as you do your own. The collection's README lists what it has.
 use dejavu_team::{TeamConfig, setup_team};
 
 Inventory::new(Host::all())
-    .override_(Tag::Global, |c: &mut TeamConfig| c.members = vec!["ana".into(), "bo".into()])
+    .override_config(Tag::Global, |c: &mut TeamConfig| c.members = vec!["ana".into(), "bo".into()])
     .job("setup_team", setup_team)
 ```
 

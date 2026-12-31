@@ -3,7 +3,7 @@
 //! Add its job to your inventory under any name, and override its config:
 //!
 //! ```ignore
-//! .override_(Tag::Global, |c: &mut TeamConfig| c.members = vec!["ana".into(), "bo".into()])
+//! .override_config(Tag::Global, |c: &mut TeamConfig| c.members = vec!["ana".into(), "bo".into()])
 //! .job("setup_team", setup_team)
 //! ```
 //!
