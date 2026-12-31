@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use dejavu::{Inventory, SshConfig};
 use dejavu_cli::DejavuCli;
-use dejavu_team::{TeamConfig, setup_team};
+use dejavu_team::TeamConfig;
 
 use jobs::get_kernels::get_kernels;
 use jobs::update_host::update_host;
@@ -96,7 +96,7 @@ async fn main() -> Result<()> {
         .job("update_host", update_host)
         .job("get_kernels", get_kernels)
         // A collection's job is added like your own, under any name.
-        .job("setup_team", setup_team);
+        .job("setup_team", dejavu_team::jobs::setup_team);
 
     DejavuCli::new(inventory).run().await
 }

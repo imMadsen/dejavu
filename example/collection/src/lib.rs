@@ -1,16 +1,19 @@
 //! A small dejavu collection: a team's accounts on every host.
 //!
-//! Add its job to your inventory under any name, and override its config:
+//! Its jobs are in [`jobs`]. Add them to your inventory under any name, and
+//! override their configs:
 //!
 //! ```ignore
+//! use dejavu_team::{TeamConfig, jobs};
+//!
 //! .override_config(Tag::Global, |c: &mut TeamConfig| c.members = vec!["ana".into(), "bo".into()])
-//! .job("setup_team", setup_team)
+//! .job("setup_team", jobs::setup_team)
 //! ```
 //!
-//! Its commands work in your own jobs too:
+//! Its [`steps`] work in your own jobs too:
 //!
 //! ```ignore
-//! dejavu_team::user(ctx, "deploy", UserOpts::default()).await?;
+//! steps::user(ctx, "deploy", UserOpts::default()).await?;
 //! ```
 
 #![expect(
@@ -18,8 +21,7 @@
     reason = "a run drives every host on one task, so nothing needs to be Send"
 )]
 
-mod account;
-mod setup_team;
+pub mod jobs;
+pub mod steps;
 
-pub use account::{GroupStep, UserOpts, UserStep, group, user};
-pub use setup_team::{TeamConfig, setup_team};
+pub use jobs::setup_team::TeamConfig;

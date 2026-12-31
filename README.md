@@ -224,7 +224,7 @@ pattern.
 
 ## Collections
 
-A collection is a crate that shares jobs, commands and their configs, such as
+A collection is a crate that shares jobs, steps and their configs, such as
 everything needed to run PostgreSQL. It is a normal Rust library, so you add
 it like any other dependency.
 
@@ -244,21 +244,22 @@ cargo add dejavu-team --path collection
 ```
 
 Then add the jobs you want to the inventory, under any name, and override
-their configs as you do your own. The collection's README lists what it has.
+their configs as you do your own. Every job is in the collection's `jobs`
+module, so typing `dejavu_team::jobs::` in your editor lists them.
 
 ```rust
-use dejavu_team::{TeamConfig, setup_team};
+use dejavu_team::{TeamConfig, jobs};
 
 Inventory::new(Host::all())
     .override_config(Tag::Global, |c: &mut TeamConfig| c.members = vec!["ana".into(), "bo".into()])
-    .job("setup_team", setup_team)
+    .job("setup_team", jobs::setup_team)
 ```
 
-Its commands are functions you call from your own jobs, like those of
-`dejavu_std`: `dejavu_team::user(ctx, "deploy", UserOpts::default()).await?`.
+Its steps are functions you call from your own jobs, like those of
+`dejavu_std`: `dejavu_team::steps::user(ctx, "deploy", UserOpts::default()).await?`.
 
 If two configs have the same name, `-e` asks for the full one, such as
-`-e dejavu_team::setup_team::TeamConfig.members=ana`.
+`-e dejavu_team::jobs::setup_team::TeamConfig.members=ana`.
 
 ### Write a collection
 
@@ -269,12 +270,38 @@ Make a library crate that depends on `dejavu` and `dejavu-std`, named
 ```
 collection/
   Cargo.toml
-  README.md             what it has, for its users
-  src/lib.rs            exports the jobs, configs and commands
-  src/setup_team.rs     a job and its config
-  src/account.rs        commands: user and group
-  templates/team.sh     built into the program, private
+  README.md                what it has, for its users
+  src/lib.rs               exports the jobs, steps and configs
+  src/jobs/mod.rs          lists the jobs, and nothing else
+  src/jobs/setup_team.rs   a job and its config
+  src/steps/account.rs     steps for users too: user and group
+  templates/team.sh        built into the program, private
 ```
+
+A job that grows gets a folder of its own, with everything only it uses:
+
+```
+src/
+  jobs/
+    mod.rs
+    setup_cluster/
+      mod.rs            the job: its stages in order, so read this first
+      config.rs         its config
+      tasks/            its stages, private to it
+        packages.rs
+        primary.rs
+        standby.rs
+      steps/            small actions several of its tasks use
+        psql.rs
+  tasks/                only what several jobs share
+  steps/                only what several jobs share, or users may call
+```
+
+- **Code lives in the job that uses it**, and moves up to `src/` only when a
+  second job needs it. So what is in `src/tasks/` is shared, and a change to it
+  affects several jobs.
+- **`jobs` exports only jobs.** Export configs from `lib.rs`, and keep `tasks`
+  private, so nobody adds half a job to their inventory.
 
 - **Jobs are generic over the host and tag types**, because the collection
   cannot know the user's: `pub async fn setup_cluster<THost, TTag>(ctx: &mut JobContext<'_, THost, TTag>, config: PostgresConfig) -> Result<()>`.
@@ -287,9 +314,9 @@ collection/
 - **Files stay private.** `copy!` and `template!` build them into the program
   from the collection's own folder. Users cannot replace them, so make
   anything that should differ a config field.
-- **Commands** are steps, written as [dejavu-std's lib.rs](packages/dejavu-std/src/lib.rs)
+- **Steps** are written as [dejavu-std's lib.rs](packages/dejavu-std/src/lib.rs)
   describes, and exported as functions.
-- **Lints:** jobs and commands are futures that are not `Send`, so add
+- **Lints:** jobs and steps are futures that are not `Send`, so add
   `#![expect(clippy::future_not_send, reason = "...")]` to `lib.rs` if you
   deny `clippy::nursery`.
 

@@ -1,4 +1,4 @@
-//! Commands that make sure a group or a user account exists.
+//! Steps that make sure a group or a user account exists.
 
 use anyhow::{Result, ensure};
 use dejavu::{HostCommand, HostCommandOutput, JobContext, SshClient, Step, StepOutcome, StepPreview};

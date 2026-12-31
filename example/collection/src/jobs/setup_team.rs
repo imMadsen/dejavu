@@ -3,7 +3,7 @@
 use anyhow::Result;
 use dejavu_std::{FileOpts, template, vars};
 
-use crate::account::{UserOpts, group, user};
+use crate::steps::{UserOpts, group, user};
 
 dejavu::config! {
     /// The team a host gets. Override it in your inventory, or with
